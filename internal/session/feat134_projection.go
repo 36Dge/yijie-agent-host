@@ -63,11 +63,15 @@ func (s *Service) publishV4(record Record, event Event) error {
 
 // A compatibility projection problem carries no execution result.
 func (s *Service) rejectV4Event(record Record, event Event) error {
-	willRetry := false
-	problem := Event{EventType: EventWarning, Payload: EventPayload{Code: v4ProjectionLimitCode, Message: stringPointer(v4ProjectionLimitMessage), WillRetry: &willRetry}}
-	decorateV4ProblemEvent(record, &problem)
-	_, err := s.publishV4Projection(problem)
+	_, err := s.publishV4Projection(projectionWarning(record, v4ProjectionLimitCode, v4ProjectionLimitMessage))
 	return err
+}
+
+func projectionWarning(record Record, code, message string) Event {
+	willRetry := false
+	problem := Event{EventType: EventWarning, Payload: EventPayload{Code: code, Message: stringPointer(message), WillRetry: &willRetry}}
+	decorateV4ProblemEvent(record, &problem)
+	return problem
 }
 
 func decorateV4ProblemEvent(record Record, event *Event) {

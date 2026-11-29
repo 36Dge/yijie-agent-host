@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	creditswire "github.com/36Dge/yijie-agent-host/internal/contracts/turncredits"
+	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"image"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	media "github.com/36Dge/yijie-agent-host/internal/contracts/mediageneration"
@@ -260,6 +263,9 @@ func videoInput(input wire.GenerateInput, references []imageReference) (videogen
 				role = "last_frame"
 			}
 		}
+		if role == "first_frame" {
+			request.FirstFrame = videogen.Dimensions{Width: width, Height: height}
+		}
 		request.Images = append(request.Images, videogen.Reference{DataURL: ref.dataURL, Role: role})
 	}
 	// Bound the actual serialized request before a paid reservation/dispatch.
@@ -351,8 +357,39 @@ func (s *Service) GenerateVideo(caller context.Context, req wire.GenerateRequest
 		}
 		return videoWithOperation(videoResult(wire.VideoCodeLocalCancelled), o)
 	}
+	creditRoot, creditOp := "", ""
+	var opened, sent atomic.Bool
+	spec := input.BillingSpec()
+	frame := input.FirstFrame
+	if s.turnCredits != nil {
+		creditRoot = s.turnCredits.RootFor(o.ThreadID, o.RootID)
+		creditOp = turncredits.Hash("seedance", o.ThreadID, o.RootID)
+		input.BeforeDispatch = func() error {
+			err := s.turnCredits.Open(creditRoot, creditOp)
+			if err == nil {
+				opened.Store(true)
+			}
+			return err
+		}
+		input.Dispatched = func() {
+			sent.Store(true)
+			meter, qty := videogen.Estimate(spec, frame)
+			_ = s.turnCredits.ArmMedia(creditRoot, creditOp, meter, qty, 7*24*time.Hour)
+		}
+	}
 	task, providerErr := s.videoGenerator.Create(ctx, input)
+	if opened.Load() && providerErr != nil {
+		var pe *videogen.Error
+		rejected := errors.As(providerErr, &pe) && pe.HTTPStatus >= 400 && pe.HTTPStatus < 500 && pe.HTTPStatus != 408
+		if !sent.Load() || rejected {
+			_ = s.turnCredits.Confirm(creditRoot, creditOp, creditOp, nil)
+		} else {
+			_ = s.turnCredits.EstimateMedia(creditRoot, creditOp)
+		}
+	}
 	o, err = s.store.updateVideo(o, func(v *videoOperation) error {
+		v.FirstFrameWidth, v.FirstFrameHeight = frame.Width, frame.Height
+		v.CreditResolution, v.CreditRatio, v.CreditDuration = spec.Resolution, spec.Ratio, spec.Duration
 		if providerErr == nil && videogen.ValidTaskID(task.ID) {
 			v.TaskID = task.ID
 			v.Phase = videoSubmitted
@@ -486,7 +523,42 @@ func (s *Service) GetVideoResult(caller context.Context, req wire.GetRequest) wi
 		}
 		o = &value
 		task, e := s.videoGenerator.Get(ctx, o.TaskID)
+		if task.ID == o.TaskID && s.turnCredits != nil {
+			root := s.turnCredits.RootFor(o.ThreadID, o.RootID)
+			op := turncredits.Hash("seedance", o.ThreadID, o.RootID)
+			switch task.Status {
+			case wire.ProviderStatusSucceeded:
+				resolution := map[string]string{"480p": "480_720", "720p": "480_720", "1080p": "1080", "4k": "4k", "4K": "4k"}[task.Resolution]
+				hasTokens := task.CompletionTokens != nil && *task.CompletionTokens >= 0 && *task.CompletionTokens <= 1_000_000_000
+				if resolution != "" && hasTokens {
+					_ = s.turnCredits.Confirm(root, op, turncredits.Hash("ark-video", task.ID), []creditswire.CreditLine{{Meter: "ark.seedance25." + resolution + ".text", Quantity: *task.CompletionTokens}})
+				} else {
+					if resolution == "" {
+						task.Resolution = o.CreditResolution
+					}
+					if task.Ratio == "" {
+						task.Ratio = o.CreditRatio
+					}
+					if task.Duration <= 0 {
+						task.Duration = o.CreditDuration
+					}
+					meter, qty := videogen.Estimate(task, videogen.Dimensions{Width: o.FirstFrameWidth, Height: o.FirstFrameHeight})
+					if hasTokens {
+						qty = *task.CompletionTokens
+					}
+					_ = s.turnCredits.EstimateMediaWithLine(root, op, meter, qty)
+				}
+			case wire.ProviderStatusExpired:
+				_ = s.turnCredits.EstimateMedia(root, op)
+			case wire.ProviderStatusFailed, wire.ProviderStatusCancelled:
+				_ = s.turnCredits.Confirm(root, op, turncredits.Hash("ark-video", task.ID), nil)
+			}
+		}
 		if e != nil {
+			var pe *videogen.Error
+			if s.turnCredits != nil && errors.As(e, &pe) && (pe.HTTPStatus == 404 || pe.HTTPStatus == 410) {
+				_ = s.turnCredits.EstimateMedia(s.turnCredits.RootFor(o.ThreadID, o.RootID), turncredits.Hash("seedance", o.ThreadID, o.RootID))
+			}
 			retained, retentionErr := s.retainVideoBackoff(*o, e)
 			if retentionErr != nil {
 				return videoWithOperation(videoResult(videoAdmissionCode(retentionErr)), *o)
@@ -509,6 +581,7 @@ func (s *Service) GetVideoResult(caller context.Context, req wire.GetRequest) wi
 			}
 			continue
 		}
+
 		if task.ID != o.TaskID || task.Status.Validate() != nil {
 			return videoWithOperation(videoResult(wire.VideoCodeOutcomeUnknown), *o)
 		}

@@ -17,7 +17,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/36Dge/yijie-agent-host/internal/codex"
 )
@@ -396,34 +399,122 @@ func TestServiceTurnV2ConcurrentDuplicateInvokesRuntimeOnce(t *testing.T) {
 	defer store.Close()
 	reserveBoundSession(t, store)
 
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	runtimeCalls := 0
-	runtime := &multimodalTestRuntime{startV2: func(string, []codex.UserInput, string) (codex.TurnInfo, error) {
-		runtimeCalls++
-		close(entered)
-		<-release
-		return codex.TurnInfo{ID: testTurnID, Status: "inProgress"}, nil
-	}}
+	runtime := &multimodalTestRuntime{}
 	service := NewService(runtime, store, NewEventHub(16, 8), nil)
 	input := StartTurnV2Input{
 		AgentSessionID: testSessionID, OperationID: testTurnOperationID, ContentBlocks: validMultimodalBlocks(),
 	}
-	firstResult := make(chan error, 1)
-	go func() {
-		_, err := service.StartTurnV2(context.Background(), input)
-		firstResult <- err
-	}()
-	<-entered
-	if _, err := service.StartTurnV2(context.Background(), input); !errors.Is(err, ErrSessionNotUsable) {
-		t.Fatalf("concurrent duplicate was not rejected while the result was pending: %v", err)
+	checkConcurrentTurnReplay(t, service, runtime, input, func() (codex.TurnInfo, error) {
+		return codex.TurnInfo{ID: testTurnID, Status: "inProgress"}, nil
+	})
+}
+
+// Keep the first start in flight until both retries have answered. On failure,
+// release and join the callers normally before closing their store.
+func checkConcurrentTurnReplay(t *testing.T, service *Service, runtime *multimodalTestRuntime, input StartTurnV2Input, dispatch func() (codex.TurnInfo, error)) codex.TurnInfo {
+	t.Helper()
+	entered, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	var calls atomic.Int32
+	var callers sync.WaitGroup
+	defer func() { finish(); callers.Wait() }()
+	runtime.startV2 = func(string, []codex.UserInput, string) (codex.TurnInfo, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return dispatch()
 	}
-	close(release)
-	if err := <-firstResult; err != nil {
-		t.Fatalf("first operation failed: %v", err)
+	type result struct {
+		turn codex.TurnInfo
+		err  error
 	}
-	if runtimeCalls != 1 {
-		t.Fatalf("concurrent duplicate invoked Runtime %d times", runtimeCalls)
+	submit := func(request StartTurnV2Input) <-chan result {
+		out := make(chan result, 1)
+		callers.Go(func() {
+			turn, err := service.StartTurnV2(context.Background(), request)
+			out <- result{turn, err}
+		})
+		return out
+	}
+	first := submit(input)
+	select {
+	case <-entered:
+	case got := <-first:
+		t.Fatalf("first request returned before Runtime dispatch: %v", got.err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("first request did not reach Runtime")
+	}
+	conflict := input
+	conflict.ContentBlocks = []TurnContentBlock{{Type: ContentBlockText, Text: "a different message"}}
+	for _, retry := range []struct {
+		input StartTurnV2Input
+		want  error
+	}{
+		{input, ErrSessionNotUsable}, {conflict, ErrTurnOperationConflict},
+	} {
+		select {
+		case got := <-submit(retry.input):
+			if !errors.Is(got.err, retry.want) || got.turn.ID != "" {
+				t.Fatalf("in-flight retry: got %+v, want %v", got, retry.want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("duplicate waited for the in-flight Runtime start")
+		}
+	}
+	finish()
+	accepted := <-first
+	if accepted.err != nil || accepted.turn.ID == "" {
+		t.Fatalf("first operation failed: %+v", accepted)
+	}
+	replay := <-submit(input)
+	if replay.err != nil || replay.turn.ID != accepted.turn.ID || calls.Load() != 1 {
+		t.Fatalf("accepted replay: %+v; first: %+v; Runtime starts=%d", replay, accepted, calls.Load())
+	}
+	return accepted.turn
+}
+
+// Race the first reservation too: none of these callers has observed a prior
+// receipt when it joins the starting gate.
+func TestServiceTurnV2ConcurrentFirstSubmissionsReserveOnce(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "host-home"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	reserveBoundSession(t, store)
+	var calls atomic.Int32
+	runtime := &multimodalTestRuntime{startV2: func(string, []codex.UserInput, string) (codex.TurnInfo, error) {
+		calls.Add(1)
+		return codex.TurnInfo{ID: testTurnID, Status: "inProgress"}, nil
+	}}
+	service := NewService(runtime, store, NewEventHub(16, 8), nil)
+	input := StartTurnV2Input{AgentSessionID: testSessionID, OperationID: testTurnOperationID, ContentBlocks: []TurnContentBlock{{Type: ContentBlockText, Text: "Same message"}}}
+	const submitters = 8
+	begin := make(chan struct{})
+	var ready, done sync.WaitGroup
+	var accepted atomic.Int32
+	ready.Add(submitters)
+	for range submitters {
+		done.Go(func() {
+			ready.Done()
+			<-begin
+			turn, err := service.StartTurnV2(t.Context(), input)
+			switch {
+			case err == nil && turn.ID == testTurnID:
+				accepted.Add(1)
+			case errors.Is(err, ErrSessionNotUsable) && turn.ID == "":
+			default:
+				t.Errorf("unexpected concurrent start result: %+v %v", turn, err)
+			}
+		})
+	}
+	ready.Wait()
+	close(begin)
+	done.Wait()
+	op, err := store.TurnOperation(testSessionID, testTurnOperationID)
+	if err != nil || op.State != TurnOperationStateAccepted || op.TurnID != testTurnID || accepted.Load() == 0 || calls.Load() != 1 {
+		t.Fatalf("stored operation=%+v err=%v accepted responses=%d Runtime starts=%d", op, err, accepted.Load(), calls.Load())
 	}
 }
 

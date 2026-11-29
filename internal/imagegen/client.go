@@ -40,7 +40,16 @@ const (
 
 // Request is the closed Host-owned projection accepted by the image provider.
 // ReferenceDataURL is never sourced from model tool arguments.
+// Meter is supplied only by the trusted Host and never serialized to the provider.
+type Meter struct {
+	Dispatched     func()
+	Estimate       func()
+	BeforeDispatch func() error
+	Generated      func(receipt string, width, height int)
+	NoCharge       func()
+}
 type Request struct {
+	Meter            *Meter `json:"-"`
 	Prompt           string
 	Mode             string
 	AspectRatio      string

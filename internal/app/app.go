@@ -915,6 +915,9 @@ func NewHandler(config Config, runtime RuntimeStatusProvider, sessions SessionSe
 		registerRuntimePermissions(mux, handler, config.Runtime.RuntimePermissionsEnabled)
 		registerUserInput(mux, handler, config.Runtime.InteractionToolsEnabled)
 		registerContextWindow(mux, handler)
+		if config.Environment == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" && os.Getenv("YIJIE_CREDIT_DSN_FILE") != "" {
+			registerTurnCredits(mux, handler)
+		}
 		if config.Environment == "local" && config.ScheduledRecoveryEnabled {
 			registerScheduledRecovery(mux, handler, config.InstanceNonce)
 			registerScheduledDraft(mux, handler, config.InstanceNonce)
@@ -1884,7 +1887,11 @@ func (h *sessionHandler) generateTitleV2(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusBadRequest, agenthostcontract.ErrorResponseErrorCodeInvalidRequest, "request body is invalid")
 		return
 	}
-	result, err := h.service.GenerateTitle(r.Context(), r.PathValue("agent_session_id"), request.OperationId.String(), request.Input)
+	ctx := r.Context()
+	if origin := r.Header.Get("X-Yijie-Credit-Origin-Turn"); origin != "" {
+		ctx = codex.WithCreditOrigin(ctx, origin)
+	}
+	result, err := h.service.GenerateTitle(ctx, r.PathValue("agent_session_id"), request.OperationId.String(), request.Input)
 	if err != nil {
 		switch {
 		case errors.Is(err, session.ErrInvalidArgument):

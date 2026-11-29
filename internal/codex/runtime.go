@@ -45,6 +45,9 @@ const (
 )
 
 type Config struct {
+	CreditProviderBase             string
+	ObserveCreditFact              func(string, json.RawMessage)
+	BindCreditChild                func(string, string) error
 	Market                         MarketConfig
 	ChatModelsEnabled              bool
 	KimiK31Candidate               bool
@@ -570,6 +573,11 @@ func (m *Manager) Start(ctx context.Context) (returnErr error) {
 			m.nativeConfigArgs = append(m.nativeConfigArgs, extra...)
 		}
 	}
+	if providerErr == nil && m.config.CreditProviderBase != "" {
+		var extra []string
+		extra, providerErr = nativeConfigArguments([]byte(fmt.Sprintf("[model_providers.minimax]\nbase_url = %q\n[model_providers.kimi]\nbase_url = %q\n", m.config.CreditProviderBase+"/minimax/v1", m.config.CreditProviderBase+"/kimi/v1")))
+		m.nativeConfigArgs = append(m.nativeConfigArgs, extra...)
+	}
 	if providerErr == nil {
 		providerErr = authority.applyFEAT137ExecPolicy(m.config.CommandApprovalEnabled, rulePlan)
 	}
@@ -1009,6 +1017,9 @@ func (m *Manager) handleClientFailure(err error) {
 }
 
 func (m *Manager) handleNotification(method string, params json.RawMessage) {
+	if m.config.ObserveCreditFact != nil {
+		m.config.ObserveCreditFact(method, params)
+	}
 	m.handlePermissionNotification(method, params)
 	m.observeBuiltinWebNotification(method, params)
 	m.observeUserInputNotification(method, params)

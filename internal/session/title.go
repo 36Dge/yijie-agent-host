@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"strings"
 	"unicode"
 
@@ -96,6 +97,20 @@ func (s *Service) GenerateTitle(ctx context.Context, sessionID, operationID, inp
 	if s.titleGenerator == nil {
 		s.finishTitleOperation(key, TitleResult{}, false)
 		return TitleResult{}, ErrTitleUnavailable
+	}
+	if original := codex.CreditOrigin(ctx); s.turnCredits != nil && original != "" {
+		if !validUUID(original) || record.ActiveTurnID != original {
+			s.finishTitleOperation(key, TitleResult{}, false)
+			return TitleResult{}, ErrTurnNotActive
+		}
+		root := s.turnCredits.RootFor(record.CodexThreadID, original)
+		op := turncredits.Hash("title", sessionID, operationID)
+		if err := s.turnCredits.Open(root, op); err != nil {
+			s.finishTitleOperation(key, TitleResult{}, false)
+			return TitleResult{}, err
+		}
+		defer s.turnCredits.Confirm(root, op, op, nil)
+		ctx = codex.WithCreditOrigin(ctx, root)
 	}
 	rawTitle, err := s.titleGenerator.GenerateTitle(ctx, input)
 	if err != nil {

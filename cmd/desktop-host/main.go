@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"log/slog"
 	"net/http"
 	"os"
@@ -64,6 +65,34 @@ func run(logger *slog.Logger) error {
 	config, err := app.LoadConfig()
 	if err != nil {
 		return err
+	}
+	var credits *turncredits.Recorder
+	creditSourcesReady := make(chan struct{})
+	if dsn := os.Getenv("YIJIE_CREDIT_DSN_FILE"); dsn != "" {
+		if os.Getenv("YIJIE_ENV") != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" {
+			return errors.New("credits require local Demo")
+		}
+		worker, e := turncredits.WorkerPath()
+		if e != nil {
+			return e
+		}
+		credits, e = turncredits.StartWithHistory(config.HostHome, worker, dsn, config.Runtime.CodexHome, creditSourcesReady)
+		if e != nil {
+			return e
+		}
+		defer credits.Close()
+		observer, e := turncredits.StartModelObserver(credits, config.Runtime.MiniMax.APIKey, config.Runtime.KimiAPIKey, config.Runtime.PermissionVerificationBaseURL)
+		if e != nil {
+			return e
+		}
+		defer observer.Close()
+		config.Runtime.CreditProviderBase = observer.BaseURL
+		config.Runtime.ObserveCreditFact = func(method string, params json.RawMessage) {
+			if credits.Related(method, params) != nil {
+				logger.Warn("local credit observation pending")
+			}
+		}
+		config.Runtime.BindCreditChild = credits.BindChild
 	}
 	runtime := codex.NewManager(config.Runtime, logger)
 	var sessionService *session.Service
@@ -153,6 +182,13 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 		serviceOptions := make([]session.ServiceOption, 0, 8)
+		if credits != nil {
+			if err = sessionStore.IndexCreditVideoHistory(credits); err != nil {
+				return err
+			}
+			close(creditSourcesReady)
+			serviceOptions = append(serviceOptions, session.WithTurnCredits(credits))
+		}
 		if skillService != nil {
 			serviceOptions = append(serviceOptions, session.WithSelectedSkillResources(skillService))
 		}

@@ -49,7 +49,7 @@ func TestSeedanceUsesDefaultBodyAndSeparateVideoDownload(t *testing.T) {
 			if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer ordinary-operator-key" {
 				t.Error("wrong query authority")
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "cgt-normal-video", "model": wire.Model, "status": "succeeded", "content": map[string]any{"video_url": base + "/clip.mp4"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "cgt-normal-video", "model": wire.Model, "status": "succeeded", "content": map[string]any{"video_url": base + "/clip.mp4"}, "resolution": "720p", "usage": map[string]int{"completion_tokens": 4000}})
 		case "/clip.mp4":
 			downloads.Add(1)
 			if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
@@ -73,6 +73,9 @@ func TestSeedanceUsesDefaultBodyAndSeparateVideoDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	task, err = c.Get(context.Background(), task.ID)
+	if err == nil && (task.CompletionTokens == nil || *task.CompletionTokens != 4000 || task.Resolution != "720p") {
+		t.Fatal("supplier usage lost during status query")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,5 +184,18 @@ func TestSeedanceQueryBodyDeadlineRemainsRetryable(t *testing.T) {
 	_, err := c.Get(ctx, "cgt-normal-query")
 	if Kind(err) != Unavailable {
 		t.Fatal("read deadline was mislabeled as invalid provider JSON", Kind(err))
+	}
+}
+
+func TestSeedanceCompletedUsageWithoutDownloadLink(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "cgt-receipt-only", "model": wire.Model, "status": "succeeded", "usage": map[string]int{"completion_tokens": 4000}, "resolution": "720p"})
+	}))
+	defer server.Close()
+	c := NewSeedanceClient(func(context.Context) (string, error) { return "example", nil })
+	c.endpoint = server.URL
+	task, err := c.Get(context.Background(), "cgt-receipt-only")
+	if Kind(err) != InvalidResponse || task.VideoURL != "" || task.Status != wire.ProviderStatusSucceeded || task.CompletionTokens == nil || *task.CompletionTokens != 4000 {
+		t.Fatal("lost completed usage or permitted missing link", task, err)
 	}
 }

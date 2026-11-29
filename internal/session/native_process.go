@@ -199,31 +199,39 @@ func projectNativeWebSearch(wire nativeWireItem, out *native.NativeItem) {
 	}
 }
 
-// Downgrade only the new display metadata; original IDs and execution facts stay unchanged.
-func NativeEventV10(event Event) Event {
-	event.SchemaVersion = 10
+// The generated wire type is the field allowlist for the selected version.
+func legacyNotification[T v2.NativeNotification | v3.NativeNotification](event Event, version int, accepts func(native.NativeItemType) bool) Event {
+	event.SchemaVersion = version
 	if event.Payload.Native == nil {
 		return event
 	}
 	encoded, _ := json.Marshal(event.Payload.Native)
-	var copy native.NativeNotification
-	_ = json.Unmarshal(encoded, &copy)
+	var wire T
+	_ = json.Unmarshal(encoded, &wire)
+	encoded, _ = json.Marshal(wire)
+	var n native.NativeNotification
+	_ = json.Unmarshal(encoded, &n)
 	strip := func(item *native.NativeItem) {
+		if !accepts(item.Type) {
+			*item = native.NativeItem{Id: item.Id, Type: native.NativeItemTypeUnknown, Availability: native.NativeItemAvailabilityUnavailable}
+			return
+		}
 		omitLegacyWebDetails(item)
-		if item.WebSearch != nil {
-			item.WebSearch.Sources = nil
+	}
+	if n.Item != nil {
+		strip(n.Item)
+	}
+	if n.Turn != nil {
+		for i := range n.Turn.Items {
+			strip(&n.Turn.Items[i])
 		}
 	}
-	if copy.Item != nil {
-		strip(copy.Item)
-	}
-	if copy.Turn != nil {
-		for i := range copy.Turn.Items {
-			strip(&copy.Turn.Items[i])
-		}
-	}
-	event.Payload.Native = &copy
+	event.Payload.Native = &n
 	return event
+}
+
+func NativeEventV10(event Event) Event {
+	return legacyNotification[v3.NativeNotification](event, 10, func(t native.NativeItemType) bool { return v3.NativeItemType(t).Valid() })
 }
 
 func (s *Service) ReadNativeThreadV3(ctx context.Context, sessionID string) (v3.NativeThreadSnapshot, error) {
@@ -246,29 +254,7 @@ func (s *Service) ReadNativeThreadV3(ctx context.Context, sessionID string) (v3.
 
 // Preserve closed v2/v8 responses without mutating the shared native buffer.
 func NativeEventV8(event Event) Event {
-	event.SchemaVersion = 8
-	if event.Payload.Native == nil {
-		return event
-	}
-	encoded, _ := json.Marshal(event.Payload.Native)
-	var copy native.NativeNotification
-	_ = json.Unmarshal(encoded, &copy)
-	strip := func(item *native.NativeItem) {
-		omitLegacyWebDetails(item)
-		if item.Type == native.NativeItemTypeWebSearch {
-			*item = native.NativeItem{Id: item.Id, Type: native.NativeItemTypeUnknown, Availability: native.NativeItemAvailabilityUnavailable}
-		}
-	}
-	if copy.Item != nil {
-		strip(copy.Item)
-	}
-	if copy.Turn != nil {
-		for i := range copy.Turn.Items {
-			strip(&copy.Turn.Items[i])
-		}
-	}
-	event.Payload.Native = &copy
-	return event
+	return legacyNotification[v2.NativeNotification](event, 8, func(t native.NativeItemType) bool { return v2.NativeItemType(t).Valid() })
 }
 
 func (s *Service) ReadNativeThreadV2(ctx context.Context, sessionID string) (v2.NativeThreadSnapshot, error) {

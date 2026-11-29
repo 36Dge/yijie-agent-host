@@ -9,6 +9,7 @@ import (
 
 	"github.com/36Dge/yijie-agent-host/internal/codex"
 	wire "github.com/36Dge/yijie-agent-host/internal/contracts/builtinweb"
+	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"github.com/google/uuid"
 )
 
@@ -132,6 +133,24 @@ func (s *Service) AdmitBuiltinWeb(ctx context.Context, q wire.WebAdmissionReques
 		return wire.WebAdmissionReceipt{}, errors.New("web turn ended")
 	}
 	return wire.WebAdmissionReceipt{OperationId: q.OperationId, RootThreadId: root, RootTurnId: turn, DeadlineUnixMs: int(time.Now().Add(45 * time.Second).UnixMilli())}, nil
+}
+
+// Called only by the authenticated shared-worker admission endpoint. A
+// late proof of no dispatch is bound to the original operation after turn end.
+func (s *Service) RecordWebCredit(q wire.WebAdmissionRequest, rootThread, rootTurn string) error {
+	if s.turnCredits == nil {
+		return nil
+	}
+	key := turncredits.Hash("builtin-web-source", q.ProcessEpoch.String(), q.BindingEpoch.String(), q.ThreadId, q.TurnId, q.OperationId)
+	return s.turnCredits.WebDispatch(key, q.OperationId, rootThread, rootTurn)
+}
+
+func (s *Service) WaiveLostWeb(q wire.WebAdmissionRequest) error {
+	if s.turnCredits == nil {
+		return nil
+	}
+	key := turncredits.Hash("builtin-web-source", q.ProcessEpoch.String(), q.BindingEpoch.String(), q.ThreadId, q.TurnId, q.OperationId)
+	return s.turnCredits.WaiveLostWeb(key, q.OperationId)
 }
 func (s *Service) ObserveBuiltinWeb(event codex.BuiltinWebTurnEvent) {
 	if event.State == "started" {

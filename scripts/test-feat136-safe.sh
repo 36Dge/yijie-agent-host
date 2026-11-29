@@ -41,8 +41,8 @@ run_allowlist ./internal/session \
   TestFEAT136SplitDeltaAndCwdSecretsFailClosed \
   TestFEAT136CompletedSnapshotRecomputesSafeAuthority \
   TestFEAT136CompactJSONCapAdaptsCompletedOutput \
-  TestFEAT136V5GateOffDoesNotTouchLegacyOrPending \
-  TestFEAT136LateLifecycleAfterTurnTerminalIsIgnored \
+  TestFEAT136V5GateOffKeepsOnlyNativeCommandNotice \
+  TestFEAT136LateSnapshotsPreserveTurnTerminal \
   TestFEAT136MetadataProjectionIsStreamingAndBounded \
   TestFEAT136PendingStartCannotBeOvertakenByCompleted
 

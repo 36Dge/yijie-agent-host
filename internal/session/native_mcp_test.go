@@ -80,29 +80,55 @@ func TestFEAT144LegacyWireKeepsClosedShapeAndSharedIdentity(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatal("expected one native event")
 	}
-	for _, version := range []int{7, 8} {
-		event := NativeEventV8(events[0])
-		path := "../../api/openapi/native-conversation-v2.yaml"
-		if version == 7 {
-			event = LegacyNativeEvent(event)
-			path = "../../api/openapi/native-conversation.yaml"
-		}
-		doc, err := openapi3.NewLoader().LoadFromFile(path)
+	// Both the individual item and the copy nested in a turn must use the
+	// selected closed schema. Keep newer display metadata in the shared event.
+	if events[0].Payload.Native.Item.ToolDisplay == nil {
+		t.Fatal("missing native tool display")
+	}
+	source := events[0]
+	sourceN := *source.Payload.Native
+	sourceN.WillRetry = boolPointer(false)
+	sourceN.Turn = &native.NativeTurn{Id: testTurnID, Items: []native.NativeItem{
+		*sourceN.Item, {Id: "new-kind", Type: native.NativeItemTypeFileChange, Availability: native.NativeItemAvailabilityAvailable},
+	}}
+	source.Payload.Native = &sourceN
+	for _, v := range []struct {
+		version int
+		path    string
+		convert func(Event) Event
+	}{
+		{7, "native-conversation.yaml", LegacyNativeEvent},
+		{8, "native-conversation-v2.yaml", NativeEventV8},
+		{10, "native-conversation-v3.yaml", NativeEventV10},
+	} {
+		event := v.convert(source)
+		doc, err := openapi3.NewLoader().LoadFromFile("../../api/openapi/" + v.path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, _ := json.Marshal(event)
-		var value any
-		_ = json.Unmarshal(data, &value)
-		if err := doc.Components.Schemas["NativeEvent"].Value.VisitJSON(value); err != nil {
+		data, err := json.Marshal(event)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if event.EventID != events[0].EventID || event.Sequence != events[0].Sequence || event.SchemaVersion != version {
-			t.Fatal("transport projection changed native event identity")
+		var value any
+		if err := json.Unmarshal(data, &value); err != nil {
+			t.Fatal(err)
 		}
-		if version == 7 && strings.Contains(string(data), "普通商品资料") {
-			t.Fatal("v1 metadata leaked new business text")
+		if err := doc.Components.Schemas["NativeEvent"].Value.VisitJSON(value); err != nil {
+			t.Fatalf("wire v%d: %v", v.version, err)
 		}
+		n := event.Payload.Native
+		if event.EventID != source.EventID || event.Sequence != source.Sequence || event.SchemaVersion != v.version ||
+			n.Item.Id != "mcp-item" || n.Turn.Items[1].Id != "new-kind" || n.Turn.Items[1].Type != native.NativeItemTypeUnknown {
+			t.Fatalf("wire v%d changed native identity or item compatibility", v.version)
+		}
+		if strings.Contains(string(data), "普通商品资料") != (v.version != 7) {
+			t.Fatalf("wire v%d MCP text visibility", v.version)
+		}
+	}
+	if source.Payload.Native.Turn.Items[0].ToolDisplay == nil || source.Payload.Native.Turn.Items[1].Type != native.NativeItemTypeFileChange ||
+		source.Payload.Native.WillRetry == nil {
+		t.Fatal("legacy projection mutated shared native facts")
 	}
 	if events[0].Payload.Native.Item.Mcp == nil {
 		t.Fatal("legacy projection mutated the sole buffer")

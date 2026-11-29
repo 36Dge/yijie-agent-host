@@ -30,22 +30,27 @@ const (
 // Private adapter metadata only. No prompt, image, URL, manifest, ACK or bytes.
 // The existing root UUID is the operation identity, scoped by its Host session.
 type videoOperation struct {
-	Version        int                 `json:"version"`
-	SessionID      string              `json:"session_id"`
-	RootID         string              `json:"root_id"`
-	ThreadID       string              `json:"thread_id"`
-	Digest         string              `json:"digest"`
-	ImageMode      wire.ImageMode      `json:"image_mode"`
-	CreatedAt      int64               `json:"created_at"`
-	Phase          string              `json:"phase"`
-	TaskID         string              `json:"task_id,omitempty"`
-	ProviderStatus wire.ProviderStatus `json:"provider_status,omitempty"`
-	ObservedAt     int64               `json:"observed_at,omitempty"`      // Host observation, Unix nanoseconds.
-	QueryNotBefore int64               `json:"query_not_before,omitempty"` // Throttle only; not a provider status.
-	FailureCode    wire.VideoCode      `json:"failure_code,omitempty"`
-	ArtifactID     string              `json:"artifact_id,omitempty"`
-	DeliveryTurnID string              `json:"delivery_turn_id,omitempty"`
-	Handoff        bool                `json:"handoff_attempted,omitempty"`
+	Version          int                 `json:"version"`
+	SessionID        string              `json:"session_id"`
+	RootID           string              `json:"root_id"`
+	ThreadID         string              `json:"thread_id"`
+	Digest           string              `json:"digest"`
+	ImageMode        wire.ImageMode      `json:"image_mode"`
+	CreatedAt        int64               `json:"created_at"`
+	Phase            string              `json:"phase"`
+	TaskID           string              `json:"task_id,omitempty"`
+	ProviderStatus   wire.ProviderStatus `json:"provider_status,omitempty"`
+	CreditResolution string              `json:"credit_request_resolution,omitempty"`
+	CreditRatio      string              `json:"credit_request_ratio,omitempty"`
+	CreditDuration   int64               `json:"credit_request_seconds,omitempty"`
+	FirstFrameWidth  int                 `json:"credit_frame_width,omitempty"`
+	FirstFrameHeight int                 `json:"credit_frame_height,omitempty"`
+	ObservedAt       int64               `json:"observed_at,omitempty"`      // Host observation, Unix nanoseconds.
+	QueryNotBefore   int64               `json:"query_not_before,omitempty"` // Throttle only; not a provider status.
+	FailureCode      wire.VideoCode      `json:"failure_code,omitempty"`
+	ArtifactID       string              `json:"artifact_id,omitempty"`
+	DeliveryTurnID   string              `json:"delivery_turn_id,omitempty"`
+	Handoff          bool                `json:"handoff_attempted,omitempty"`
 }
 
 func (o videoOperation) unresolved() bool {

@@ -137,6 +137,19 @@ func TestFEAT134V4KeepsStructuredNonReasoningContentOpaque(t *testing.T) {
 	}
 }
 
+func requireProjectionWarning(t *testing.T, events []Event, code, message string) {
+	t.Helper()
+	if len(events) != 1 {
+		t.Fatalf("expected a single projection warning, got %+v", events)
+	}
+	e := events[0]
+	if e.EventType != EventWarning || e.Terminal || e.TurnID != "" || e.ItemID != "" ||
+		e.Payload.Code != code || e.Payload.Message == nil || *e.Payload.Message != message ||
+		e.Payload.WillRetry == nil || *e.Payload.WillRetry || validateV4Event(e) != nil {
+		t.Fatalf("invalid projection warning: %+v", e)
+	}
+}
+
 func TestFEAT134RejectsMalformedPlanSourcesWithoutInventingClearState(t *testing.T) {
 	tests := []struct {
 		name string
@@ -172,9 +185,7 @@ func TestFEAT134RejectsMalformedPlanSourcesWithoutInventingClearState(t *testing
 				t.Fatal(err)
 			}
 			cancel()
-			if len(replay) != 1 || replay[0].EventType != EventError || replay[0].Payload.Code != v4ProjectionLimitCode {
-				t.Fatalf("malformed plan source was not rejected content-free: %+v", replay)
-			}
+			requireProjectionWarning(t, replay, v4ProjectionLimitCode, v4ProjectionLimitMessage)
 			if strings.Contains(logs.String(), "FEAT134_PLAN_SOURCE_CANARY") {
 				t.Fatal("malformed plan body entered Host logs")
 			}
@@ -184,71 +195,61 @@ func TestFEAT134RejectsMalformedPlanSourcesWithoutInventingClearState(t *testing
 
 func TestFEAT134RejectsMissingAuthoritativeRuntimeFields(t *testing.T) {
 	tests := []struct {
-		name      string
-		method    string
-		params    map[string]any
-		wantEvent string
+		name           string
+		method         string
+		params         map[string]any
+		nativeTerminal bool
 	}{
 		{
 			name: "agent item text missing", method: RuntimeNotificationItemStarted,
 			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID,
 				"item": map[string]any{"id": "agent-1", "type": "agentMessage", "phase": "commentary"}},
-			wantEvent: EventError,
 		},
 		{
 			name: "agent item text null", method: RuntimeNotificationItemCompleted,
 			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID,
 				"item": map[string]any{"id": "agent-1", "type": "agentMessage", "text": nil, "phase": "final_answer"}},
-			wantEvent: EventError,
 		},
 		{
 			name: "agent delta missing", method: RuntimeNotificationItemAgentMessageDelta,
-			params:    map[string]any{"threadId": testThreadID, "turnId": testTurnID, "itemId": "agent-1"},
-			wantEvent: EventError,
+			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID, "itemId": "agent-1"},
 		},
 		{
 			name: "reasoning delta missing", method: RuntimeNotificationReasoningTextDelta,
-			params:    map[string]any{"threadId": testThreadID, "turnId": testTurnID, "itemId": "reasoning-1", "contentIndex": 0},
-			wantEvent: EventError,
+			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID, "itemId": "reasoning-1", "contentIndex": 0},
 		},
 		{
 			name: "reasoning content index missing", method: RuntimeNotificationReasoningTextDelta,
-			params:    map[string]any{"threadId": testThreadID, "turnId": testTurnID, "itemId": "reasoning-1", "delta": "synthetic"},
-			wantEvent: EventError,
+			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID, "itemId": "reasoning-1", "delta": "synthetic"},
 		},
 		{
 			name: "reasoning completed content has non-string entry", method: RuntimeNotificationItemCompleted,
 			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID,
 				"item": map[string]any{"id": "reasoning-1", "type": "reasoning", "content": []any{map[string]any{"text": "synthetic"}}}},
-			wantEvent: EventError,
 		},
 		{
 			name: "turn started source spelling drift", method: RuntimeNotificationTurnStarted,
-			params:    map[string]any{"threadId": testThreadID, "turn": map[string]any{"id": testTurnID, "status": "in_progress"}},
-			wantEvent: EventError,
+			params: map[string]any{"threadId": testThreadID, "turn": map[string]any{"id": testTurnID, "status": "in_progress"}},
 		},
 		{
 			name: "error message missing", method: RuntimeNotificationError,
-			params:    map[string]any{"threadId": testThreadID, "turnId": testTurnID, "error": map[string]any{}, "willRetry": false},
-			wantEvent: EventError,
+			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID, "error": map[string]any{}, "willRetry": false},
 		},
 		{
 			name: "error retry flag missing", method: RuntimeNotificationError,
 			params: map[string]any{"threadId": testThreadID, "turnId": testTurnID,
 				"error": map[string]any{"message": "FEAT134_ERROR_SOURCE_CANARY"}},
-			wantEvent: EventError,
 		},
 		{
 			name: "terminal error message missing", method: RuntimeNotificationTurnCompleted,
 			params: map[string]any{"threadId": testThreadID,
 				"turn": map[string]any{"id": testTurnID, "status": "failed", "error": map[string]any{}}},
-			wantEvent: EventTurnCompleted,
+			nativeTerminal: true,
 		},
 		{
-			name:      "warning message missing",
-			method:    RuntimeNotificationWarning,
-			params:    map[string]any{"threadId": testThreadID},
-			wantEvent: EventWarning,
+			name:   "warning message missing",
+			method: RuntimeNotificationWarning,
+			params: map[string]any{"threadId": testThreadID},
 		},
 	}
 	for _, test := range tests {
@@ -264,16 +265,26 @@ func TestFEAT134RejectsMissingAuthoritativeRuntimeFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			cancel()
-			if len(replay) != 1 || replay[0].EventType != test.wantEvent || replay[0].Payload.Code != v4ProjectionLimitCode {
-				t.Fatalf("missing Runtime field was not rejected content-free: %+v", replay)
-			}
+
 			_, legacy, _, cancelLegacy, err := service.SubscribeEvents(testSessionID, "", 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			cancelLegacy()
-			if len(legacy) != 0 {
-				t.Fatalf("v4 structural failure leaked into v1: %+v", legacy)
+			if test.nativeTerminal {
+				// The native failed status is authoritative even without error detail.
+				for _, events := range [][]Event{replay, legacy} {
+					if len(events) != 1 || events[0].EventType != EventTurnCompleted || !events[0].Terminal ||
+						events[0].TurnID != testTurnID || events[0].Payload.Status != "failed" || events[0].Payload.Code != "" ||
+						events[0].Payload.Message != nil {
+						t.Fatalf("failed native turn with empty detail: %+v", events)
+					}
+				}
+			} else {
+				requireProjectionWarning(t, replay, v4ProjectionLimitCode, v4ProjectionLimitMessage)
+				if len(legacy) != 0 {
+					t.Fatalf("v4 structural failure leaked into v1: %+v", legacy)
+				}
 			}
 		})
 	}
@@ -615,7 +626,8 @@ func TestFEAT134OversizeTraceDoesNotRejectSharedOperationsAndFailsOnlyV4Projecti
 		t.Fatal(err)
 	}
 	cancel()
-	if len(replay) != 1 || replay[0].EventType != EventError || replay[0].Payload.Code != v4ProjectionLimitCode || replay[0].TraceID != "" {
+	requireProjectionWarning(t, replay, v4ProjectionLimitCode, v4ProjectionLimitMessage)
+	if replay[0].TraceID != "" {
 		t.Fatalf("oversize trace did not fail content-free at the v4 publish boundary: %+v", replay)
 	}
 

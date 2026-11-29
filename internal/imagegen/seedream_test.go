@@ -68,7 +68,17 @@ func TestSeedreamSingleImage(t *testing.T) {
 			}
 			return providerHTTPResponse(200, raw), nil
 		})
+		opened, confirmed := 0, 0
+		input.Meter = &Meter{BeforeDispatch: func() error { opened++; return nil }, Generated: func(_ string, w, h int) {
+			if w <= 0 || h <= 0 {
+				t.Fatal("missing image dimensions")
+			}
+			confirmed++
+		}, NoCharge: func() { t.Fatal("successful image treated as free") }}
 		out, err := client.Generate(context.Background(), input)
+		if opened != 1 || confirmed != 1 {
+			t.Fatal("repeated or missing image receipt", opened, confirmed)
+		}
 		if err != nil || calls != 2 || out.MediaType != "image/png" || !bytes.Equal(out.Bytes, raw) {
 			t.Fatalf("calls=%d result=%s err=%v", calls, out.MediaType, err)
 		}
@@ -115,5 +125,53 @@ func TestSeedreamReferenceBoundaryPrecedesCredential(t *testing.T) {
 		if _, err := client.Generate(context.Background(), input); ErrorCode(err) != ErrorInvalidRequest {
 			t.Fatalf("input accepted: %v", err)
 		}
+	}
+}
+
+func TestSeedreamReportedOutputWithoutDownloadLink(t *testing.T) {
+	c := NewSeedreamClient(func(context.Context) (string, error) { return "example", nil })
+	c.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodPost {
+			t.Fatal("unexpected download")
+		}
+		return providerHTTPResponse(200, []byte(`{"model":"doubao-seedream-5-0-pro-260628","usage":{"generated_images":1},"data":[{"size":"1536x1536"}]}`)), nil
+	})
+	count := 0
+	_, err := c.Generate(context.Background(), Request{Mode: ModeTextToImage, Prompt: "A pencil", Meter: &Meter{BeforeDispatch: func() error { return nil }, Generated: func(_ string, w, h int) {
+		if w == 1536 && h == 1536 {
+			count++
+		}
+	}}})
+	if err == nil || count != 1 {
+		t.Fatal("output billing and delivery were conflated", count, err)
+	}
+}
+
+func TestSeedreamSupplierConfirmedZeroOutputs(t *testing.T) {
+	c := NewSeedreamClient(func(context.Context) (string, error) { return "example", nil })
+	c.httpClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return providerHTTPResponse(200, []byte(`{"model":"doubao-seedream-5-0-pro-260628","usage":{"generated_images":0},"data":[]}`)), nil
+	})
+	open, free := 0, 0
+	_, err := c.Generate(context.Background(), Request{Mode: ModeTextToImage, Prompt: "a pencil", Meter: &Meter{
+		BeforeDispatch: func() error { open++; return nil }, NoCharge: func() { free++ }, Generated: func(string, int, int) { t.Fatal("zero output priced as an image") }}})
+	if err == nil || open != 1 || free != 1 {
+		t.Fatalf("open=%d free=%d err=%v", open, free, err)
+	}
+}
+
+func TestSeedreamDispatchedMissingGenerationFactsUsesRequestOnce(t *testing.T) {
+	c := NewSeedreamClient(func(context.Context) (string, error) { return "fixture", nil })
+	var calls, opened, sent, estimated int
+	c.httpClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return providerHTTPResponse(200, []byte(`{"model":"doubao-seedream-5-0-pro-260628","data":[]}`)), nil
+	})
+	_, err := c.Generate(context.Background(), Request{Mode: ModeTextToImage, Prompt: "a pencil", Meter: &Meter{
+		BeforeDispatch: func() error { opened++; return nil }, Dispatched: func() { sent++ }, Estimate: func() { estimated++ },
+		Generated: func(string, int, int) { t.Fatal("missing actual pixels") }, NoCharge: func() { t.Fatal("dispatched estimate incorrectly waived") },
+	}})
+	if err == nil || calls != 1 || opened != 1 || sent != 1 || estimated != 1 {
+		t.Fatal(calls, opened, sent, estimated, err)
 	}
 }

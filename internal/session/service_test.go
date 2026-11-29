@@ -179,12 +179,19 @@ func TestServiceRejectsUnsafeTitleOutput(t *testing.T) {
 	if err := store.Reserve(Record{TaskID: testTaskID, AgentSessionID: testSessionID, Cwd: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	for _, title := range []string{"# injected", "<script>alert(1)</script>", strings.Repeat("长", 41), "line one\nline two"} {
-		generator := &fakeTitleGenerator{title: title}
-		service := NewService(&fakeRuntime{}, store, NewEventHub(8, 2), nil, WithTitleGenerator(generator))
-		if _, err := service.GenerateTitle(context.Background(), testSessionID, uuid.NewString(), "synthetic input"); !errors.Is(err, ErrTitleOutputInvalid) {
-			t.Fatalf("unsafe title %q was accepted: %v", title, err)
-		}
+	for _, test := range []struct{ name, title string }{
+		{"heading", "# injected"},
+		{"script", "<script>alert(1)</script>"},
+		{"length", strings.Repeat("长", 41)},
+		{"multiline", "line one\nline two"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			generator := &fakeTitleGenerator{title: test.title}
+			service := NewService(&fakeRuntime{}, store, NewEventHub(8, 2), nil, WithTitleGenerator(generator))
+			if _, err := service.GenerateTitle(context.Background(), testSessionID, uuid.NewString(), "synthetic input"); !errors.Is(err, ErrTitleOutputInvalid) {
+				t.Fatalf("invalid title was accepted: %v", err)
+			}
+		})
 	}
 }
 

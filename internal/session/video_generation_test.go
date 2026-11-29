@@ -335,6 +335,9 @@ func TestVideoGenerationCurrentImageRolesAndPreflight(t *testing.T) {
 	if err != nil || len(request.Images) != 2 || request.Images[0].Role != "first_frame" || request.Images[1].Role != "last_frame" || request.Images[0].DataURL != request.Images[1].DataURL {
 		t.Fatal("same image frame roles lost", err)
 	}
+	if request.FirstFrame.Width != 320 || request.FirstFrame.Height != 320 {
+		t.Fatal("validated first-frame dimensions lost before billing", request.FirstFrame)
+	}
 	s, p, _ := videoFixture(t)
 	invalid := videoGenerateRequest(testTurnID)
 	invalid.Input.ImageMode = wire.ImageModeFirstFrame

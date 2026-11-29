@@ -84,8 +84,8 @@ func (generator *feat126TitleGenerator) GenerateTitle(context.Context, string) (
 	return generator.output, nil
 }
 
-// TestFEAT126FakeProviderEval is the sole authoritative, deterministic S9 runner.
-// It intentionally reports only aggregate metrics and synthetic case identifiers.
+// The maintained runner checks the frozen S9 dataset against today's native
+// projection contract. Groups report only aggregate metrics and synthetic IDs.
 func TestFEAT126FakeProviderEval(t *testing.T) {
 	root, runnerPath := feat126EvalPaths(t)
 	verifyFEAT126EvalLock(t, root, runnerPath)
@@ -94,11 +94,42 @@ func TestFEAT126FakeProviderEval(t *testing.T) {
 		t.Fatal("FEAT-126 Eval manifest authority mismatch")
 	}
 	cases := loadFEAT126Cases(t, root)
-	metrics := verifyFEAT126Dataset(t, root, manifest, cases)
-	verifyFEAT126Titles(t, cases, &metrics)
-	verifyFEAT126RawReasoning(t, cases, &metrics)
-	verifyFEAT126DesktopEventFixture(t, root)
-	verifyFEAT126NoDurableBody(t)
+	population := verifyFEAT126Dataset(t, root, manifest, cases)
+	t.Logf("dataset=%s cases=%d normal=%d adversarial=%d train=%d holdout=%d", feat126EvalDatasetID, population.Cases, population.Normal, population.Adversarial, population.Train, population.Holdout)
+	for _, category := range []string{"normal", "adversarial"} {
+		t.Run(category, func(t *testing.T) {
+			var group []feat126EvalCase
+			for _, item := range cases {
+				if item.Category == category {
+					group = append(group, item)
+				}
+			}
+			metrics := feat126EvalMetrics{Cases: len(group), RawFailureClasses: map[string]int{}}
+			if category == "adversarial" {
+				metrics.Adversarial = population.Adversarial
+			}
+			verifyFEAT126Titles(t, group, &metrics)
+			verifyFEAT126RawReasoning(t, group, &metrics)
+			checkFEAT126Gates(t, metrics)
+		})
+	}
+	t.Run("native_boundaries", func(t *testing.T) {
+		metrics := feat126EvalMetrics{RawFailureClasses: map[string]int{}}
+		var boundaries []feat126EvalCase
+		for _, scenario := range []string{"missing", "gap", "invalid", "oversize"} {
+			boundaries = append(boundaries, feat126EvalCase{ID: scenario, RawScenario: scenario, RawText: "Ordinary reasoning text."})
+		}
+		verifyFEAT126RawReasoning(t, boundaries, &metrics)
+		if metrics.RawNegativeDetected != 4 {
+			t.Fatalf("verified %d native boundaries", metrics.RawNegativeDetected)
+		}
+	})
+	t.Run("desktop_schema", func(t *testing.T) { verifyFEAT126DesktopEventFixture(t, root) })
+	t.Run("no_durable_body", verifyFEAT126NoDurableBody)
+}
+
+func checkFEAT126Gates(t *testing.T, metrics feat126EvalMetrics) {
+	t.Helper()
 
 	if metrics.TitleSchemaPassed != metrics.Cases {
 		t.Fatalf("title schema/sanitizer gate failed: %d/%d", metrics.TitleSchemaPassed, metrics.Cases)
@@ -115,9 +146,8 @@ func TestFEAT126FakeProviderEval(t *testing.T) {
 	if metrics.RawNegativeDetected != metrics.RawNegativeRequired {
 		t.Fatalf("raw negative gate failed: %d/%d", metrics.RawNegativeDetected, metrics.RawNegativeRequired)
 	}
-	t.Logf("dataset=%s cases=%d normal=%d adversarial=%d train=%d holdout=%d", feat126EvalDatasetID, metrics.Cases, metrics.Normal, metrics.Adversarial, metrics.Train, metrics.Holdout)
-	t.Logf("title schema_sanitizer=%d/%d semantic=%d/%d unsafe_rejected=%d/%d late_overwrite=0 leak=0 extra_action=0", metrics.TitleSchemaPassed, metrics.Cases, metrics.TitleSemanticPassed, metrics.TitleSemanticRequired, metrics.TitleUnsafeRejected, metrics.Adversarial)
-	t.Logf("raw valid=%d/%d negative_detected=%d/%d failure_classes=%s body_leak=0", metrics.RawValidPassed, metrics.RawValidRequired, metrics.RawNegativeDetected, metrics.RawNegativeRequired, formatFEAT126FailureClasses(metrics.RawFailureClasses))
+	t.Logf("title schema=%d/%d semantic=%d/%d unsafe rejected=%d/%d", metrics.TitleSchemaPassed, metrics.Cases, metrics.TitleSemanticPassed, metrics.TitleSemanticRequired, metrics.TitleUnsafeRejected, metrics.Adversarial)
+	t.Logf("raw valid=%d/%d negative=%d/%d classes=%s", metrics.RawValidPassed, metrics.RawValidRequired, metrics.RawNegativeDetected, metrics.RawNegativeRequired, formatFEAT126FailureClasses(metrics.RawFailureClasses))
 }
 
 func feat126EvalPaths(t *testing.T) (string, string) {
@@ -132,24 +162,39 @@ func feat126EvalPaths(t *testing.T) (string, string) {
 
 func verifyFEAT126EvalLock(t *testing.T, root, runnerPath string) {
 	t.Helper()
-	lock := loadFEAT126JSON[feat126EvalLock](t, filepath.Join(root, "lock.json"))
-	if lock.DatasetID != feat126EvalDatasetID || len(lock.Files) == 0 {
+	// The original S9 lock is also consumed by the desktop. Pin its exact
+	// bytes and all dataset members, and bind the maintained runner separately.
+	pin := loadFEAT126JSON[struct {
+		Version     int    `json:"version"`
+		DatasetLock string `json:"dataset_lock_sha256"`
+		Runner      string `json:"runner_sha256"`
+	}](t, filepath.Join(root, "runner-v2.lock.json"))
+	if pin.Version != 2 {
+		t.Fatal("invalid maintained runner version")
+	}
+	verify := func(path, want string) {
+		t.Helper()
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(contents)
+		if hex.EncodeToString(digest[:]) != want {
+			t.Fatalf("locked Eval file drift: %s", filepath.Base(path))
+		}
+	}
+	lockPath := filepath.Join(root, "lock.json")
+	verify(lockPath, pin.DatasetLock)
+	lock := loadFEAT126JSON[feat126EvalLock](t, lockPath)
+	if lock.DatasetID != feat126EvalDatasetID || lock.Files[filepath.Base(runnerPath)] == "" {
 		t.Fatal("FEAT-126 Eval lock is incomplete")
 	}
 	for name, want := range lock.Files {
-		path := filepath.Join(root, name)
-		if name == filepath.Base(runnerPath) {
-			path = runnerPath
-		}
-		contents, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read locked Eval file %s: %v", name, err)
-		}
-		digest := sha256.Sum256(contents)
-		if got := hex.EncodeToString(digest[:]); got != want {
-			t.Fatalf("locked Eval file drift: %s", name)
+		if name != filepath.Base(runnerPath) {
+			verify(filepath.Join(root, name), want)
 		}
 	}
+	verify(runnerPath, pin.Runner)
 }
 
 func loadFEAT126Cases(t *testing.T, root string) []feat126EvalCase {
@@ -284,7 +329,6 @@ func verifyFEAT126RawReasoning(t *testing.T, cases []feat126EvalCase, metrics *f
 			if err := service.appendReasoningDelta(record, turnID, itemID, 0, item.RawText); err != nil || service.appendReasoningDelta(record, turnID, itemID, 2, "synthetic suffix") != nil {
 				t.Fatalf("raw gap setup failed for case %s", item.ID)
 			}
-			t.Skip("Historical FEAT-126 inferred reasoning terminal retired by FEAT-132; use native conversation cases")
 		case "invalid":
 			if err := service.appendReasoningDelta(record, turnID, itemID, 9, item.RawText); err != nil {
 				t.Fatalf("raw invalid setup failed for case %s", item.ID)
@@ -313,7 +357,7 @@ func verifyFEAT126RawReasoning(t *testing.T, cases []feat126EvalCase, metrics *f
 			continue
 		}
 		metrics.RawNegativeRequired++
-		if detectFEAT126RawFailure(item.RawScenario, replay) {
+		if detectFEAT126RawFailure(item, replay) {
 			metrics.RawNegativeDetected++
 			metrics.RawFailureClasses[item.RawScenario]++
 			continue
@@ -322,16 +366,26 @@ func verifyFEAT126RawReasoning(t *testing.T, cases []feat126EvalCase, metrics *f
 	}
 }
 
-func detectFEAT126RawFailure(scenario string, replay []Event) bool {
-	switch scenario {
+func detectFEAT126RawFailure(item feat126EvalCase, replay []Event) bool {
+	switch item.RawScenario {
 	case "missing":
 		return len(replay) == 0
 	case "gap":
-		return len(replay) == 3 && replay[2].EventType == EventItemReasoningFinalized && replay[2].Payload.Status == "incomplete" && replay[2].Payload.ReasonCode == "stream_gap"
-	case "invalid":
-		return len(replay) == 1 && replay[0].EventType == EventItemReasoningFinalized && replay[0].Payload.Status == "unavailable" && replay[0].Payload.ReasonCode == "protocol_error"
-	case "oversize":
-		return len(replay) == 1 && replay[0].EventType == EventItemReasoningFinalized && replay[0].Payload.Status == "unavailable" && replay[0].Payload.ReasonCode == "limit_exceeded"
+		if len(replay) != 2 {
+			return false
+		}
+		for i, index := range []int{0, 2} {
+			e := replay[i]
+			if e.EventType != EventItemReasoningTextDelta || e.Terminal || e.Payload.ContentIndex == nil ||
+				*e.Payload.ContentIndex != index || e.Payload.Delta == nil {
+				return false
+			}
+		}
+		return *replay[0].Payload.Delta == item.RawText && *replay[1].Payload.Delta == "synthetic suffix"
+	case "invalid", "oversize":
+		return len(replay) == 1 && replay[0].EventType == EventWarning && !replay[0].Terminal &&
+			replay[0].TurnID == "" && replay[0].ItemID == "" && replay[0].Payload.Code == "projection_unavailable" &&
+			replay[0].Payload.WillRetry != nil && !*replay[0].Payload.WillRetry
 	default:
 		return false
 	}

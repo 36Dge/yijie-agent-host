@@ -540,6 +540,9 @@ func mustJSON(value any) string { encoded, _ := json.Marshal(value); return stri
 // Only the explicitly opted-in local verification flow uses the fixed-route
 // request meter. A missing meter fails closed; there is no direct fallback.
 func (m *Manager) verificationProviderConfig() map[string]any {
+	if m.config.CreditProviderBase != "" {
+		return map[string]any{"model_providers.minimax.base_url": m.config.CreditProviderBase + "/minimax/v1", "model_providers.kimi.base_url": m.config.CreditProviderBase + "/kimi/v1"}
+	}
 	if !m.config.RuntimePermissionsEnabled || m.config.PermissionVerificationBaseURL == "" {
 		return nil
 	}

@@ -13,6 +13,8 @@ import (
 )
 
 const (
+	v5ProjectionUnavailableCode     = "projection_unavailable"
+	v5ProjectionUnavailableMessage  = "command or tool event unavailable in this projection"
 	maxV5CommandSummaryBytes        = 4 << 10
 	maxV5CommandCwdBytes            = 1 << 10
 	maxV5CommandDeltaBytes          = 16 << 10
@@ -171,7 +173,11 @@ func (s *Service) publishV5Lifecycle(record Record, method string, raw json.RawM
 			state.progressBytes = old.progressBytes
 			state.sealed = old.sealed
 		}
-		s.v5Items[key] = state
+		// A late native snapshot is still observable. Only a live turn needs
+		// mutable state for command deltas, tool progress and approval checks.
+		if record.ActiveTurnID == envelope.TurnID || (record.State == StateStarting && record.LastTurnID != envelope.TurnID) {
+			s.v5Items[key] = state
+		}
 		return s.publishV5Projection(event)
 	}
 	if method != RuntimeNotificationItemCompleted {
@@ -180,6 +186,9 @@ func (s *Service) publishV5Lifecycle(record Record, method string, raw json.RawM
 	state := s.v5Items[key]
 	if state != nil {
 		state.sealed = true
+		if state.kind != notification.Item.Type {
+			return errors.New("conflicting lifecycle item type")
+		}
 	}
 	event, err := newV5CompletedProjection(record, notification, &v5ItemState{kind: notification.Item.Type})
 	if err != nil {

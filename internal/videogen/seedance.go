@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/36Dge/yijie-agent-host/internal/supplierhttp"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,13 +20,20 @@ import (
 
 type Reference struct{ DataURL, Role string }
 type Request struct {
-	Prompt string
-	Images []Reference
+	Prompt         string
+	FirstFrame     Dimensions
+	Images         []Reference
+	BeforeDispatch func() error
+	Dispatched     func()
 }
 type Task struct {
-	ID       string
-	Status   wire.ProviderStatus
-	VideoURL string
+	CompletionTokens *int64
+	Resolution       string
+	Ratio            string
+	Duration         int64
+	ID               string
+	Status           wire.ProviderStatus
+	VideoURL         string
 }
 type Result struct{ Bytes []byte }
 
@@ -50,6 +58,7 @@ const (
 type Error struct {
 	Kind       ErrorKind
 	RetryAfter time.Duration
+	HTTPStatus int
 }
 
 func (e *Error) Error() string { return "video provider: " + string(e.Kind) }
@@ -178,7 +187,7 @@ func payload(input Request) ([]byte, error) {
 	return body, nil
 }
 
-func (c *SeedanceClient) api(ctx context.Context, method, path string, body []byte) (Task, error) {
+func (c *SeedanceClient) api(ctx context.Context, method, path string, body []byte, input *Request) (Task, error) {
 	if ctx.Err() != nil {
 		return Task{}, contextFailure(ctx)
 	}
@@ -195,6 +204,18 @@ func (c *SeedanceClient) api(ctx context.Context, method, path string, body []by
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
+	if ctx.Err() != nil {
+		return Task{}, contextFailure(ctx)
+	}
+	var onResponse func()
+	if input != nil {
+		if input.BeforeDispatch != nil {
+			if err := input.BeforeDispatch(); err != nil {
+				return Task{}, &Error{Kind: Unavailable}
+			}
+		}
+		req, onResponse = supplierhttp.Observe(req, input.Dispatched)
+	}
 	response, err := c.http.Do(req)
 	key = ""
 	if err != nil {
@@ -204,6 +225,9 @@ func (c *SeedanceClient) api(ctx context.Context, method, path string, body []by
 		return Task{}, &Error{Kind: Unavailable}
 	}
 	defer response.Body.Close()
+	if onResponse != nil {
+		onResponse()
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		kind := Unavailable
 		switch {
@@ -215,7 +239,7 @@ func (c *SeedanceClient) api(ctx context.Context, method, path string, body []by
 			kind = Rejected
 		}
 		retry := retryAfterHeader(response.Header.Get("Retry-After"), time.Now())
-		return Task{}, &Error{Kind: kind, RetryAfter: retry}
+		return Task{}, &Error{Kind: kind, RetryAfter: retry, HTTPStatus: response.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
 	if err != nil {
@@ -228,9 +252,15 @@ func (c *SeedanceClient) api(ctx context.Context, method, path string, body []by
 		return Task{}, &Error{Kind: InvalidResponse}
 	}
 	var result struct {
-		ID      string `json:"id"`
-		Model   string `json:"model"`
-		Status  string `json:"status"`
+		ID         string `json:"id"`
+		Model      string `json:"model"`
+		Status     string `json:"status"`
+		Resolution string `json:"resolution"`
+		Ratio      string `json:"ratio"`
+		Duration   int64  `json:"duration"`
+		Usage      struct {
+			CompletionTokens *int64 `json:"completion_tokens"`
+		} `json:"usage"`
 		Content struct {
 			VideoURL string `json:"video_url"`
 		} `json:"content"`
@@ -250,8 +280,10 @@ func (c *SeedanceClient) api(ctx context.Context, method, path string, body []by
 		return Task{}, &Error{Kind: InvalidResponse}
 	}
 	if task.Status == wire.ProviderStatusSucceeded {
+		task.CompletionTokens = result.Usage.CompletionTokens
+		task.Resolution, task.Ratio, task.Duration = result.Resolution, result.Ratio, result.Duration
 		if !c.allowResultURL(result.Content.VideoURL) {
-			return Task{}, &Error{Kind: InvalidResponse}
+			return task, &Error{Kind: InvalidResponse}
 		}
 		task.VideoURL = result.Content.VideoURL
 	}
@@ -265,7 +297,7 @@ func (c *SeedanceClient) Create(ctx context.Context, input Request) (Task, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, wire.GenerateTimeoutSeconds*time.Second)
 	defer cancel()
-	return c.api(ctx, http.MethodPost, "", body)
+	return c.api(ctx, http.MethodPost, "", body, &input)
 }
 func (c *SeedanceClient) Get(ctx context.Context, id string) (Task, error) {
 	if !ValidTaskID(id) {
@@ -273,8 +305,8 @@ func (c *SeedanceClient) Get(ctx context.Context, id string) (Task, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, wire.QueryTimeoutSeconds*time.Second)
 	defer cancel()
-	task, err := c.api(ctx, http.MethodGet, "/"+id, nil)
-	if err == nil && task.ID != id {
+	task, err := c.api(ctx, http.MethodGet, "/"+id, nil, nil)
+	if task.ID != "" && task.ID != id {
 		return Task{}, &Error{Kind: InvalidResponse}
 	}
 	return task, err

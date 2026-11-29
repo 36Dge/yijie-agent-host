@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"io"
 	"log/slog"
 	"os"
@@ -209,6 +210,7 @@ type syntheticTerminalBarrier struct {
 }
 
 type Service struct {
+	turnCredits          *turncredits.Recorder
 	builtinWeb           builtinWebAuthority
 	documentEnvironment  *documents.Environment
 	contextWindowMu      sync.Mutex
@@ -217,7 +219,7 @@ type Service struct {
 	expertResources      ExpertResources
 	market               *marketAuthority
 	marketTools          marketToolSnapshots
-	modelOperationMu     sync.Mutex
+	modelOperationMu     sync.RWMutex
 	draftDirectory       func(string) (string, error)
 	runtime              Runtime
 	store                *Store
@@ -718,6 +720,9 @@ func (s *Service) HandleNotification(method string, params json.RawMessage) {
 	if !supportedNotification(method) {
 		return
 	}
+	if method == RuntimeNotificationMcpToolProgress && s.eventsV5 == nil && s.eventsV6 == nil {
+		return // Only the legacy tool-progress streams consume this notification.
+	}
 	if method == RuntimeNotificationReasoningTextDelta && !s.rawReasoning {
 		return
 	}
@@ -730,6 +735,15 @@ func (s *Service) HandleNotification(method string, params json.RawMessage) {
 	}
 	if _, err := s.store.GetByThread(threadID); err != nil {
 		if errors.Is(err, ErrNotFound) {
+			if method == RuntimeNotificationCommandOutputDelta && s.eventsV5 == nil && s.eventsV6 == nil {
+				// Native display needs only the identity for its pending-final notice.
+				var ids commandOutputDeltaNotification
+				if json.Unmarshal(params, &ids) != nil || ids.Delta == nil {
+					return
+				}
+				ids.Delta = stringPointer("")
+				params, _ = json.Marshal(ids)
+			}
 			s.queuePending(threadID, method, params)
 			return
 		}
@@ -750,6 +764,11 @@ func (s *Service) processNotification(method string, params json.RawMessage) (re
 	defer func() {
 		if resultErr == nil {
 			s.observeContextNotification(method, params)
+			if s.turnCredits != nil {
+				if err := s.turnCredits.Native(method, params); err != nil {
+					s.logger.Warn("local credit fact pending")
+				}
+			}
 		}
 	}()
 	defer func() {
@@ -926,6 +945,7 @@ func (s *Service) processNotification(method string, params json.RawMessage) (re
 		if notification.Item.Type == "commandExecution" || notification.Item.Type == "mcpToolCall" {
 			if err := s.publishV5Lifecycle(record, method, params, notification); err != nil {
 				s.logger.Warn("failed to map Codex v5 lifecycle", "method", method)
+				return s.publishV5Projection(projectionWarning(record, v5ProjectionUnavailableCode, v5ProjectionUnavailableMessage))
 			}
 		}
 		return nil
@@ -1057,14 +1077,12 @@ func (s *Service) processNotification(method string, params json.RawMessage) (re
 
 		status := normalizeTurnStatus(notification.Turn.Status)
 		payload := EventPayload{Status: status}
-		var detail turnError
-		if len(notification.Turn.Error) > 0 && json.Unmarshal(notification.Turn.Error, &detail) == nil {
+		var detail *turnError
+		if len(notification.Turn.Error) > 0 && json.Unmarshal(notification.Turn.Error, &detail) == nil && detail != nil {
 			payload.Code = normalizeCodexErrorCode(detail.CodexErrorInfo)
-			message := ""
 			if detail.Message != nil {
-				message = *detail.Message
+				payload.Message, payload.V4Message = sanitizedMessagePointers(*detail.Message)
 			}
-			payload.Message, payload.V4Message = sanitizedMessagePointers(message)
 		}
 		terminal := syntheticTerminal{turnID: notification.Turn.ID, status: status, payload: payload, nativeParams: append(json.RawMessage(nil), params...)}
 		if deferred, err := s.deferSyntheticTerminal(record.AgentSessionID, terminal); deferred || err != nil {

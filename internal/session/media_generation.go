@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	creditswire "github.com/36Dge/yijie-agent-host/internal/contracts/turncredits"
+	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"time"
 
 	"github.com/36Dge/yijie-agent-host/internal/artifact"
@@ -160,6 +162,24 @@ func (s *Service) executeBuiltinImage(ctx, turnContext context.Context, record R
 	s.imageMu.Unlock()
 	providerContext, cancel := context.WithCancel(turnContext)
 	stop := context.AfterFunc(ctx, cancel)
+	if meter := s.turnCredits; meter != nil {
+		root := meter.RootFor(record.CodexThreadID, turnID)
+		op := turncredits.Hash("seedream", artifactID)
+		request.Meter = &imagegen.Meter{BeforeDispatch: func() error { return meter.Open(root, op) },
+			Dispatched: func() { _ = meter.ArmMedia(root, op, "ark.seedream5.output.small", 1, 3*time.Minute) },
+			Estimate:   func() { _ = meter.EstimateMedia(root, op) },
+			Generated: func(receipt string, w, h int) {
+				if receipt == "" {
+					receipt = op
+				}
+				size := "small"
+				if int64(w)*int64(h) > 2610000 {
+					size = "large"
+				}
+				_ = meter.Confirm(root, op, turncredits.Hash("ark-image", receipt), []creditswire.CreditLine{{Meter: "ark.seedream5.output." + size, Quantity: 1}})
+			},
+			NoCharge: func() { _ = meter.Confirm(root, op, op, nil) }}
+	}
 	content, generateErr := s.imageGenerator.Generate(providerContext, request)
 	stop()
 	interrupted := providerContext.Err() != nil || ctx.Err() != nil

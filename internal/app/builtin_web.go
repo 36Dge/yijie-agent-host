@@ -41,6 +41,40 @@ func registerBuiltinWeb(mux *http.ServeMux, service interface {
 		}
 		var q wire.WebAdmissionRequest
 		_ = json.Unmarshal(raw, &q)
+		phase := r.Header.Get("X-Yijie-Web-Phase")
+		record := func(thread, turn string) error {
+			if recorder, ok := service.(interface {
+				RecordWebCredit(wire.WebAdmissionRequest, string, string) error
+			}); ok && phase != "preflight" {
+				return recorder.RecordWebCredit(q, thread, turn)
+			}
+			return nil
+		}
+		switch phase {
+		case "", "preflight", "dispatch":
+		case "lost-response":
+			rec, ok := service.(interface {
+				WaiveLostWeb(wire.WebAdmissionRequest) error
+			})
+			if !ok || rec.WaiveLostWeb(q) != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(struct{}{})
+			return
+		case "not-dispatched":
+			if record("", "") != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(struct{}{})
+			return
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if r.Header.Get("Accept") == "application/vnd.yijie.web-admission.v2+json" {
 			if scoped, ok := service.(interface {
 				AdmitBuiltinWebV2(context.Context, wire.WebAdmissionRequest) (wire.WebAdmissionReceiptV2, error)
@@ -48,6 +82,10 @@ func registerBuiltinWeb(mux *http.ServeMux, service interface {
 				result, e := scoped.AdmitBuiltinWebV2(r.Context(), q)
 				if e != nil {
 					w.WriteHeader(403)
+					return
+				}
+				if record(result.RootThreadId, result.RootTurnId) != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
 				w.Header().Set("Content-Type", "application/vnd.yijie.web-admission.v2+json")
@@ -59,6 +97,10 @@ func registerBuiltinWeb(mux *http.ServeMux, service interface {
 		receipt, err := service.AdmitBuiltinWeb(r.Context(), q)
 		if err != nil {
 			w.WriteHeader(403)
+			return
+		}
+		if record(receipt.RootThreadId, receipt.RootTurnId) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

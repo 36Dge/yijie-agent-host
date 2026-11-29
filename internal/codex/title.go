@@ -101,6 +101,15 @@ type titleThreadResponse struct {
 	ModelProvider string `json:"modelProvider"`
 }
 
+type creditOriginKey struct{}
+
+func WithCreditOrigin(ctx context.Context, origin string) context.Context {
+	return context.WithValue(ctx, creditOriginKey{}, origin)
+}
+func CreditOrigin(ctx context.Context) string {
+	v, _ := ctx.Value(creditOriginKey{}).(string)
+	return v
+}
 func (m *Manager) GenerateTitle(ctx context.Context, input string) (string, error) {
 	if !m.config.MiniMax.Enabled {
 		return "", errors.New("title generation provider is not configured")
@@ -170,6 +179,11 @@ func (m *Manager) GenerateTitle(ctx context.Context, input string) (string, erro
 	if thread.Thread.ID == "" || thread.Thread.Ephemeral == nil || !*thread.Thread.Ephemeral || string(thread.Thread.Path) != "null" ||
 		thread.Model != selected.Model || thread.ModelProvider != selected.Provider {
 		return "", errors.New("title thread response is invalid")
+	}
+	if origin := CreditOrigin(ctx); origin != "" && m.config.BindCreditChild != nil {
+		if err := m.config.BindCreditChild(thread.Thread.ID, origin); err != nil {
+			return "", errors.New("title usage binding unavailable")
+		}
 	}
 	collector := &titleCollector{done: make(chan struct{})}
 	m.mu.Lock()

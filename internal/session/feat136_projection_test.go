@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -132,8 +133,8 @@ func TestFEAT136CommandProjectionLifecycleRedactionAndOutputs(t *testing.T) {
 				"threadId": testThreadID, "turnId": testTurnID, "item": completedItem,
 			}))
 
-			// Once completed has sealed the Item, neither a late delta nor a duplicate
-			// Runtime completion may produce another v5 event.
+			// A closed item ignores live output. A second native completion is an
+			// observable snapshot with the same identity and sanitized contents.
 			harness.service.HandleNotification(RuntimeNotificationCommandOutputDelta, rawJSON(t, map[string]any{
 				"threadId": testThreadID, "turnId": testTurnID, "itemId": itemID, "delta": "late output",
 			}))
@@ -142,8 +143,10 @@ func TestFEAT136CommandProjectionLifecycleRedactionAndOutputs(t *testing.T) {
 			}))
 
 			replay := feat136V5Replay(t, harness.service)
-			if len(replay) != 3 || replay[0].EventType != EventItemStarted ||
-				replay[1].EventType != EventItemCommandOutputDelta || replay[2].EventType != EventItemCompleted {
+			if len(replay) != 4 || replay[0].EventType != EventItemStarted ||
+				replay[1].EventType != EventItemCommandOutputDelta || replay[2].EventType != EventItemCompleted ||
+				replay[3].EventType != EventItemCompleted || replay[3].ItemID != itemID || replay[3].TurnID != testTurnID ||
+				!reflect.DeepEqual(replay[2].Payload, replay[3].Payload) {
 				t.Fatalf("unexpected Command v5 lifecycle: %+v", replay)
 			}
 			validateFEAT136Events(t, compileAgentSessionEventV5Contract(t), replay)
@@ -441,11 +444,10 @@ func TestFEAT136ToolProjectionIsMetadataOnlyAndBounded(t *testing.T) {
 		t.Fatalf("failed Tool result did not retain safe metadata plus stable error: %+v", failedEvents)
 	}
 	declinedEvents := filterFEAT136ItemEvents(replay, "tool-runtime-declined")
-	if len(declinedEvents) != 2 || declinedEvents[1].Payload.Status != "failed" ||
-		declinedEvents[1].Payload.ItemError == nil || declinedEvents[1].Payload.ItemError.Code != "protocol_error" ||
-		declinedEvents[1].Payload.ResultSummary != nil {
-		t.Fatalf("Runtime manufactured the reserved Tool declined status: %+v", declinedEvents)
+	if len(declinedEvents) != 1 || declinedEvents[0].EventType != EventItemStarted {
+		t.Fatalf("unsupported tool status changed execution history: %+v", declinedEvents)
 	}
+	requireProjectionWarning(t, replay[len(replay)-1:], v5ProjectionUnavailableCode, v5ProjectionUnavailableMessage)
 	for _, event := range replay {
 		if event.Payload.Status == "declined" ||
 			(event.Payload.ItemError != nil && event.Payload.ItemError.Code == "tool_declined") {
@@ -575,7 +577,7 @@ func TestFEAT136NativeValidatorRejectsExtraFieldsAndIllegalStatus(t *testing.T) 
 }
 
 func TestFEAT136CompletedReconcilesMissingAndConflictingStart(t *testing.T) {
-	t.Run("missing start is reconstructed from safe completed facts", func(t *testing.T) {
+	t.Run("completed snapshot without a start", func(t *testing.T) {
 		harness := newFEAT136ProjectionHarness(t)
 		harness.service.HandleNotification(RuntimeNotificationItemCompleted, rawJSON(t, map[string]any{
 			"threadId": testThreadID, "turnId": testTurnID,
@@ -585,14 +587,15 @@ func TestFEAT136CompletedReconcilesMissingAndConflictingStart(t *testing.T) {
 			},
 		}))
 		replay := feat136V5Replay(t, harness.service)
-		if len(replay) != 2 || replay[0].EventType != EventItemStarted || replay[1].EventType != EventItemCompleted ||
-			replay[1].Payload.Status != "completed" {
-			t.Fatalf("completed reconciliation did not close the recovered Item: %+v", replay)
+		if len(replay) != 1 || replay[0].ItemID != "command-recovered" || replay[0].EventType != EventItemCompleted ||
+			replay[0].Payload.Status != "completed" || replay[0].Payload.Output == nil || replay[0].Payload.Output.Text == nil ||
+			*replay[0].Payload.Output.Text != "safe completed output" {
+			t.Fatalf("completed snapshot did not preserve the native facts: %+v", replay)
 		}
 		validateFEAT136Events(t, compileAgentSessionEventV5Contract(t), replay)
 	})
 
-	t.Run("conflicting completed kind seals the original Item", func(t *testing.T) {
+	t.Run("conflicting completed kind produces a warning", func(t *testing.T) {
 		harness := newFEAT136ProjectionHarness(t)
 		startFEAT136Command(t, harness, "conflicting-item")
 		harness.service.HandleNotification(RuntimeNotificationItemCompleted, rawJSON(t, map[string]any{
@@ -603,11 +606,10 @@ func TestFEAT136CompletedReconcilesMissingAndConflictingStart(t *testing.T) {
 			},
 		}))
 		replay := feat136V5Replay(t, harness.service)
-		if len(replay) != 2 || replay[1].Payload.ItemType != "commandExecution" ||
-			replay[1].Payload.Status != "failed" || replay[1].Payload.ItemError == nil ||
-			replay[1].Payload.ItemError.Code != "protocol_error" {
-			t.Fatalf("conflicting lifecycle left the original Item open: %+v", replay)
+		if len(replay) != 2 || replay[0].EventType != EventItemStarted || replay[0].Payload.ItemType != "commandExecution" {
+			t.Fatalf("conflicting types changed the original start: %+v", replay)
 		}
+		requireProjectionWarning(t, replay[1:], v5ProjectionUnavailableCode, v5ProjectionUnavailableMessage)
 		validateFEAT136Events(t, compileAgentSessionEventV5Contract(t), replay)
 	})
 }
@@ -751,7 +753,7 @@ func TestFEAT136CompactJSONCapAdaptsCompletedOutput(t *testing.T) {
 	validateFEAT136Events(t, compileAgentSessionEventV5Contract(t), items)
 }
 
-func TestFEAT136V5GateOffDoesNotTouchLegacyOrPending(t *testing.T) {
+func TestFEAT136V5GateOffKeepsOnlyNativeCommandNotice(t *testing.T) {
 	store := openBoundFEAT134Store(t)
 	if _, err := store.BindTurn(testSessionID, testTurnID); err != nil {
 		t.Fatal(err)
@@ -766,10 +768,13 @@ func TestFEAT136V5GateOffDoesNotTouchLegacyOrPending(t *testing.T) {
 		"threadId": unknownThread, "turnId": testTurnID, "itemId": "gate-off", "message": "safe",
 	}))
 	service.pendingMu.Lock()
-	pendingCount := service.pendingCount
+	pending := append([]pendingNotification(nil), service.pending[unknownThread]...)
 	service.pendingMu.Unlock()
-	if pendingCount != 0 {
-		t.Fatalf("disabled v5 notifications consumed shared pending capacity: %d", pendingCount)
+	var ids commandOutputDeltaNotification
+	if len(pending) != 1 || pending[0].method != RuntimeNotificationCommandOutputDelta ||
+		json.Unmarshal(pending[0].params, &ids) != nil || ids.ThreadID != unknownThread || ids.TurnID != testTurnID ||
+		ids.ItemID != "gate-off" || ids.Delta == nil || *ids.Delta != "" {
+		t.Fatal("expected only identity for the deferred native command notice")
 	}
 
 	service.HandleNotification(RuntimeNotificationItemStarted, rawJSON(t, map[string]any{
@@ -791,7 +796,7 @@ func TestFEAT136V5GateOffDoesNotTouchLegacyOrPending(t *testing.T) {
 	validateFEAT134Event(t, compileAgentSessionEventV4Contract(t), replay[0])
 }
 
-func TestFEAT136LateLifecycleAfterTurnTerminalIsIgnored(t *testing.T) {
+func TestFEAT136LateSnapshotsPreserveTurnTerminal(t *testing.T) {
 	harness := newFEAT136ProjectionHarness(t)
 	startFEAT136Command(t, harness, "before-terminal")
 	harness.service.HandleNotification(RuntimeNotificationTurnCompleted, rawJSON(t, map[string]any{
@@ -807,9 +812,19 @@ func TestFEAT136LateLifecycleAfterTurnTerminalIsIgnored(t *testing.T) {
 		}))
 	}
 	replay := feat136V5Replay(t, harness.service)
-	if len(replay) != 2 || replay[0].ItemID != "before-terminal" ||
+	if len(replay) != 4 || replay[0].ItemID != "before-terminal" ||
 		replay[1].EventType != EventTurnCompleted || !replay[1].Terminal {
-		t.Fatalf("late lifecycle recreated an Item after terminal authority: %+v", replay)
+		t.Fatalf("late snapshots changed terminal history: %+v", replay)
+	}
+	for i, id := range []string{"before-terminal", "after-terminal"} {
+		e := replay[i+2]
+		if e.ItemID != id || e.EventType != EventItemStarted || e.Terminal || e.TurnID != testTurnID {
+			t.Fatalf("late native observation: %+v", e)
+		}
+	}
+	record, err := harness.service.store.Get(testSessionID)
+	if err != nil || record.ActiveTurnID != "" || record.LastTurnID != testTurnID || record.LastTurnStatus != "completed" || len(harness.service.v5Items) != 0 {
+		t.Fatalf("late observations reopened completed turn state: %+v, %v", record, err)
 	}
 	validateFEAT136Events(t, compileAgentSessionEventV5Contract(t), replay)
 }

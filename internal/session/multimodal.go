@@ -106,8 +106,11 @@ func (s *Service) StartTurnV2(ctx context.Context, input StartTurnV2Input) (code
 	return s.startTurnV2(ctx, input, false)
 }
 func (s *Service) startTurnV2(ctx context.Context, input StartTurnV2Input, draft bool) (codex.TurnInfo, error) {
-	s.modelOperationMu.Lock()
-	defer s.modelOperationMu.Unlock()
+	// The store reserves each operation and session atomically before dispatch.
+	// Concurrent turn submissions may read that reservation while model changes
+	// and session recovery still require exclusive access.
+	s.modelOperationMu.RLock()
+	defer s.modelOperationMu.RUnlock()
 	return s.startTurnV2Locked(ctx, input, draft)
 }
 
@@ -195,6 +198,9 @@ func (s *Service) startTurnV2Locked(ctx context.Context, input StartTurnV2Input,
 		}
 		if original.State == TurnOperationStateAccepted {
 			return codex.TurnInfo{ID: original.TurnID}, nil
+		}
+		if !draft {
+			return codex.TurnInfo{}, ErrSessionNotUsable
 		}
 		return codex.TurnInfo{}, ErrTurnOperationPending
 	} else if !errors.Is(e, ErrNotFound) {
