@@ -30,6 +30,7 @@ var review = []byte("review")
 var unavailable = errors.New("credit ledger unavailable")
 
 type Recorder struct {
+	personal                   PersonalSink
 	db                         *bolt.DB
 	workerPath, dsnFile, scope string
 	wake                       chan struct{}
@@ -56,6 +57,10 @@ func Start(home, worker, dsn string) (*Recorder, error) {
 	return StartWithHistory(home, worker, dsn, "", nil)
 }
 func StartWithHistory(home, worker, dsn, codexHome string, sourcesReady <-chan struct{}) (*Recorder, error) {
+	return startRecorder(home, worker, dsn, codexHome, sourcesReady, nil)
+}
+
+func startRecorder(home, worker, dsn, codexHome string, sourcesReady <-chan struct{}, personal PersonalSink) (*Recorder, error) {
 	db, err := bolt.Open(filepath.Join(home, "turn-credit-delivery.db"), 0600, &bolt.Options{Timeout: time.Second})
 	if err != nil {
 		return nil, err
@@ -72,20 +77,22 @@ func StartWithHistory(home, worker, dsn, codexHome string, sourcesReady <-chan s
 		db.Close()
 		return nil, err
 	}
-	r := &Recorder{db: db, workerPath: worker, dsnFile: dsn, scope: uuid.NewSHA1(uuid.NameSpaceOID, []byte("yijie-local-demo/"+home)).String(), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	r := &Recorder{db: db, personal: personal, workerPath: worker, dsnFile: dsn, scope: uuid.NewSHA1(uuid.NameSpaceOID, []byte("yijie-local-demo/"+home)).String(), wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
 	go r.run(codexHome, sourcesReady)
 	return r, nil
 }
 func (r *Recorder) run(codexHome string, sourcesReady <-chan struct{}) {
 	defer close(r.done)
 	r.mu.Lock()
-	_, _ = r.request(wire.CreditRequest{Query: &wire.CreditQuery{}})
+	if r.personal == nil {
+		_, _ = r.request(wire.CreditRequest{Query: &wire.CreditQuery{}})
+	}
 	r.mu.Unlock()
 	tick := time.NewTicker(3 * time.Second)
 	defer tick.Stop()
 	ready := sourcesReady == nil
-	historyDone := false
-	marketScanDone := false
+	historyDone := r.personal != nil
+	marketScanDone := r.personal != nil
 	var marketCursor string
 	nextReview := time.Now()
 	for {
@@ -135,6 +142,9 @@ func (r *Recorder) closeWorker() {
 }
 func (r *Recorder) request(req wire.CreditRequest) (wire.CreditReply, error) {
 	var reply wire.CreditReply
+	if r.personal != nil {
+		return r.personalRequest(req)
+	}
 	if r.cmd == nil {
 		cmd := exec.Command(r.workerPath)
 		cmd.Env = []string{"YIJIE_ENV=local", "YIJIE_LOCAL_PROFILE=demo_fast", "YIJIE_CREDIT_SCOPE=" + r.scope, "YIJIE_CREDIT_DSN_FILE=" + r.dsnFile}

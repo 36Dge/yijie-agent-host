@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/36Dge/yijie-agent-host/internal/personalaccount"
 	"github.com/36Dge/yijie-agent-host/internal/turncredits"
+	"github.com/google/uuid"
 	"log/slog"
 	"net/http"
 	"os"
@@ -31,6 +33,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--personal-qualify-binding" {
+		if err := personalaccount.QualifyBinding(context.Background(), os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "personal binding unavailable")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "--check-media-credential" || os.Args[1] == "--authorize-media-credential") {
 		os.Exit(checkMediaCredential(os.Args[1] == "--authorize-media-credential"))
 	}
@@ -67,8 +76,25 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	var credits *turncredits.Recorder
+	var accountClient *personalaccount.Client
 	creditSourcesReady := make(chan struct{})
-	if dsn := os.Getenv("YIJIE_CREDIT_DSN_FILE"); dsn != "" {
+	dsn := os.Getenv("YIJIE_CREDIT_DSN_FILE")
+	if os.Getenv("YIJIE_LOGIN_PROFILE") == "phone_sms" {
+		instance, e := uuid.Parse(os.Getenv("YIJIE_PERSONAL_HOST_INSTANCE"))
+		if e != nil || dsn != "" || config.HostHome == "" || config.Runtime.CodexHome == "" {
+			return errors.New("personal Host configuration unavailable")
+		}
+		accountClient, e = personalaccount.New(os.Getenv("YIJIE_PERSONAL_HOME"), instance)
+		if e != nil {
+			return e
+		}
+		defer accountClient.Close()
+		credits, e = turncredits.StartPersonal(config.HostHome, accountClient, creditSourcesReady)
+		if e != nil {
+			return e
+		}
+		config.Runtime.PersonalAccount = true
+	} else if dsn != "" {
 		if os.Getenv("YIJIE_ENV") != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" {
 			return errors.New("credits require local Demo")
 		}
@@ -80,6 +106,8 @@ func run(logger *slog.Logger) error {
 		if e != nil {
 			return e
 		}
+	}
+	if credits != nil {
 		defer credits.Close()
 		observer, e := turncredits.StartModelObserver(credits, config.Runtime.MiniMax.APIKey, config.Runtime.KimiAPIKey, config.Runtime.PermissionVerificationBaseURL)
 		if e != nil {
@@ -182,6 +210,9 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 		serviceOptions := make([]session.ServiceOption, 0, 8)
+		if accountClient != nil {
+			serviceOptions = append(serviceOptions, session.WithPersonalAdmissions(accountClient))
+		}
 		if credits != nil {
 			if err = sessionStore.IndexCreditVideoHistory(credits); err != nil {
 				return err

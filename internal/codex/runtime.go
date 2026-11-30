@@ -45,6 +45,7 @@ const (
 )
 
 type Config struct {
+	PersonalAccount                bool
 	CreditProviderBase             string
 	ObserveCreditFact              func(string, json.RawMessage)
 	BindCreditChild                func(string, string) error
@@ -649,7 +650,7 @@ func (m *Manager) Start(ctx context.Context) (returnErr error) {
 			Title:   "Yijie Agent Host",
 			Version: "0.1.0",
 		},
-		Capabilities: initializeCapabilities{ExperimentalAPI: m.config.DynamicToolsEnabled},
+		Capabilities: initializeCapabilities{ExperimentalAPI: m.config.DynamicToolsEnabled || m.config.PersonalAccount},
 	}, &initialized); err != nil {
 		abortErr := m.abortStartup("initialize_failed")
 		return errors.Join(fmt.Errorf("initialize app-server: %w", err), abortErr)
@@ -1196,7 +1197,7 @@ func (m *Manager) setArtifact(artifact ArtifactInfo) {
 	m.status.UpstreamTag = artifact.UpstreamTag
 	m.status.UpstreamCommit = artifact.UpstreamCommit
 	m.status.Transport = artifact.Transport
-	m.status.ExperimentalAPI = m.config.DynamicToolsEnabled
+	m.status.ExperimentalAPI = m.config.DynamicToolsEnabled || m.config.PersonalAccount
 	m.mu.Unlock()
 }
 

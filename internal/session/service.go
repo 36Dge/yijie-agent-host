@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/36Dge/yijie-agent-host/internal/personalaccount"
 	"github.com/36Dge/yijie-agent-host/internal/turncredits"
 	"io"
 	"log/slog"
@@ -210,6 +211,7 @@ type syntheticTerminalBarrier struct {
 }
 
 type Service struct {
+	personalAdmissions   *personalaccount.Client
 	turnCredits          *turncredits.Recorder
 	builtinWeb           builtinWebAuthority
 	documentEnvironment  *documents.Environment
@@ -520,6 +522,9 @@ func (s *Service) GetSession(sessionID string) (Record, error) {
 }
 
 func (s *Service) StartTurn(ctx context.Context, input StartTurnInput) (codex.TurnInfo, error) {
+	if s.personalAdmissions != nil {
+		return codex.TurnInfo{}, ErrSessionNotUsable
+	}
 	ctx, releaseSkills, holdErr := s.holdSkillResources(ctx)
 	if holdErr != nil {
 		return codex.TurnInfo{}, holdErr

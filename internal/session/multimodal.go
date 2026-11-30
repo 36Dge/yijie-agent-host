@@ -21,6 +21,7 @@ import (
 
 	"github.com/36Dge/yijie-agent-host/internal/codex"
 	agenthostcontract "github.com/36Dge/yijie-agent-host/internal/contracts"
+	"github.com/google/uuid"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -115,6 +116,9 @@ func (s *Service) startTurnV2(ctx context.Context, input StartTurnV2Input, draft
 }
 
 func (s *Service) startTurnV2Locked(ctx context.Context, input StartTurnV2Input, draft bool) (codex.TurnInfo, error) {
+	if s.personalAdmissions != nil && (draft || isMarketSubmission(ctx)) {
+		return codex.TurnInfo{}, ErrSessionNotUsable
+	}
 	if err := requireUUID("agent_session_id", input.AgentSessionID); err != nil {
 		return codex.TurnInfo{}, err
 	}
@@ -244,6 +248,9 @@ func (s *Service) startTurnV2Locked(ctx context.Context, input StartTurnV2Input,
 		return codex.TurnInfo{}, err
 	}
 	if operation.State == TurnOperationStateAccepted {
+		if e := s.confirmPersonalTurn(ctx, input.OperationID, record.CodexThreadID, operation.TurnID); e != nil {
+			return codex.TurnInfo{}, e
+		}
 		return codex.TurnInfo{ID: operation.TurnID}, nil
 	}
 	if err := s.beginImageTurn(ctx, record, imageReferences(input.ContentBlocks)); err != nil {
@@ -266,8 +273,20 @@ func (s *Service) startTurnV2Locked(ctx context.Context, input StartTurnV2Input,
 	if s.nativeReasoning && selectedID == "" {
 		effectiveEffort = "high"
 	}
+	if s.personalAdmissions != nil {
+		grant, e := s.personalAdmissions.Claim(ctx, uuid.MustParse(input.OperationID))
+		if e != nil || !grant.AllowDispatch {
+			_, _ = s.store.MarkTurnOperationUncertain(input.AgentSessionID, input.OperationID, inputDigest, "personal_dispatch_not_granted")
+			s.clearImageTurn(record.CodexThreadID)
+			s.abortSyntheticTerminalBarrier(input.AgentSessionID)
+			return codex.TurnInfo{}, ErrSessionNotUsable
+		}
+	}
 	turn, err := runtime.StartTurnV2(codex.WithClientUserMessageID(ctx, input.OperationID), record.CodexThreadID, runtimeInputs, effectiveEffort)
 	if err != nil {
+		if s.personalAdmissions != nil {
+			_ = s.personalAdmissions.MarkUnknown(ctx, uuid.MustParse(input.OperationID))
+		}
 		s.clearImageTurn(record.CodexThreadID)
 		s.abortSyntheticTerminalBarrier(input.AgentSessionID)
 		// The Runtime protocol has no idempotency key. A timeout or disconnect
@@ -289,6 +308,9 @@ func (s *Service) startTurnV2Locked(ctx context.Context, input StartTurnV2Input,
 	if _, err := s.store.AcceptTurnOperation(input.AgentSessionID, input.OperationID, inputDigest, turn.ID); err != nil {
 		s.clearImageTurn(record.CodexThreadID)
 		s.abortSyntheticTerminalBarrier(input.AgentSessionID)
+		return codex.TurnInfo{}, err
+	}
+	if err := s.confirmPersonalTurn(ctx, input.OperationID, record.CodexThreadID, turn.ID); err != nil {
 		return codex.TurnInfo{}, err
 	}
 	if err := s.bindImageTurn(record.CodexThreadID, turn.ID); err != nil {

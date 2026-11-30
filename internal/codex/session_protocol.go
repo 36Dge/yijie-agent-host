@@ -228,6 +228,10 @@ type turnWire struct {
 }
 
 type threadResponse struct {
+	ActiveProfile *struct {
+		ID      string  `json:"id"`
+		Extends *string `json:"extends"`
+	} `json:"activePermissionProfile"`
 	ReasoningEffort   string          `json:"reasoningEffort"`
 	Thread            threadWire      `json:"thread"`
 	Model             string          `json:"model"`
@@ -260,6 +264,12 @@ type turnPermissions struct {
 }
 
 func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) {
+	if m.config.PersonalAccount {
+		if _, selected := ctx.Value(permissionContextKey{}).(PermissionMode); selected {
+			return turnPermissions{}, errors.New("personal workspace permission mode is fixed")
+		}
+		return turnPermissions{}, nil
+	}
 	if mode, ok := ctx.Value(permissionContextKey{}).(PermissionMode); ok {
 		if err := m.ValidatePermissionMode(mode); err != nil {
 			return turnPermissions{}, err
@@ -641,6 +651,9 @@ func validCommandApprovalSandboxPermissions(value string) bool {
 }
 
 func (m *Manager) StartThread(ctx context.Context, cwd string) (ThreadInfo, error) {
+	if err := m.checkPersonalProject(cwd); err != nil {
+		return ThreadInfo{}, err
+	}
 	if isScheduledDraft(ctx) {
 		return m.startDraftThread(ctx, cwd, "")
 	}
@@ -662,7 +675,8 @@ func (m *Manager) StartThread(ctx context.Context, cwd string) (ThreadInfo, erro
 		Cwd                   string            `json:"cwd"`
 		ApprovalPolicy        string            `json:"approvalPolicy"`
 		ApprovalsReviewer     *string           `json:"approvalsReviewer,omitempty"`
-		Sandbox               string            `json:"sandbox"`
+		Sandbox               string            `json:"sandbox,omitempty"`
+		Permissions           string            `json:"permissions,omitempty"`
 		DeveloperInstructions string            `json:"developerInstructions"`
 		BaseInstructions      *string           `json:"baseInstructions,omitempty"`
 		Config                map[string]any    `json:"config,omitempty"`
@@ -741,7 +755,16 @@ func (m *Manager) StartThread(ctx context.Context, cwd string) (ThreadInfo, erro
 		return ThreadInfo{}, err
 	}
 	var response threadResponse
+	if m.config.PersonalAccount {
+		params.Sandbox = ""
+		params.Permissions = personalPermissionProfile
+		params.ApprovalPolicy = "never"
+		params.Config = personalThreadConfig(params.Config)
+	}
 	if err := m.request(ctx, RuntimeMethodThreadStart, params, &response); err != nil {
+		return ThreadInfo{}, err
+	}
+	if err := m.checkPersonalThread(response); err != nil {
 		return ThreadInfo{}, err
 	}
 	if ModelProfileID(ctx) != "" && (response.Model != selected.Model || response.ModelProvider != selected.Provider || response.ReasoningEffort != selected.Effort) {
@@ -776,6 +799,7 @@ func (m *Manager) resumeThread(ctx context.Context, threadID string) (ThreadInfo
 		ApprovalPolicy        *string        `json:"approvalPolicy,omitempty"`
 		ApprovalsReviewer     *string        `json:"approvalsReviewer,omitempty"`
 		Sandbox               *string        `json:"sandbox,omitempty"`
+		Permissions           string         `json:"permissions,omitempty"`
 		DeveloperInstructions *string        `json:"developerInstructions,omitempty"`
 		BaseInstructions      *string        `json:"baseInstructions,omitempty"`
 		Config                map[string]any `json:"config,omitempty"`
@@ -845,7 +869,17 @@ func (m *Manager) resumeThread(ctx context.Context, threadID string) (ThreadInfo
 	}
 	m.forgetKimiK31Thread(threadID)
 	var response threadResponse
+	if m.config.PersonalAccount {
+		approval := "never"
+		params.Sandbox = nil
+		params.Permissions = personalPermissionProfile
+		params.ApprovalPolicy = &approval
+		params.Config = personalThreadConfig(params.Config)
+	}
 	if err := m.request(ctx, RuntimeMethodThreadResume, params, &response); err != nil {
+		return ThreadInfo{}, err
+	}
+	if err := m.checkPersonalThread(response); err != nil {
 		return ThreadInfo{}, err
 	}
 	if ModelProfileID(ctx) != "" && (response.Model != selected.Model || response.ModelProvider != selected.Provider || response.ReasoningEffort != selected.Effort) {
