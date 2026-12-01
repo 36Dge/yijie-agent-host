@@ -236,7 +236,8 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	if err != nil {
 		return Config{}, err
 	}
-	if nativeTools && (environment != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" || runtimeConfig.FakeResponses.Enabled) {
+	managedLocal := environment == "local" && (os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" || personalLocalProfile())
+	if nativeTools && (!managedLocal || runtimeConfig.FakeResponses.Enabled) {
 		return Config{}, errors.New("native tools require the local managed profile")
 	}
 	runtimeConfig.NativeToolsEnabled = nativeTools
@@ -250,7 +251,7 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	if err != nil {
 		return Config{}, err
 	}
-	if documentRuntime && (!nativeTools || environment != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" || !artifactV3 || os.Getenv("YIJIE_ARTIFACT_MEDIA_ENABLED") != "true") {
+	if documentRuntime && (!nativeTools || !managedLocal || !artifactV3 || os.Getenv("YIJIE_ARTIFACT_MEDIA_ENABLED") != "true") {
 		return Config{}, errors.New("document runtime requires the local native media profile")
 	}
 	runtimeConfig.DocumentRuntimeEnabled = documentRuntime
@@ -267,7 +268,7 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	if err != nil {
 		return Config{}, err
 	}
-	if toolSearch && (!interactionTools || environment != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast") {
+	if toolSearch && (!interactionTools || !managedLocal) {
 		return Config{}, errors.New("tool search requires the paired local interaction profile")
 	}
 	runtimeConfig.ToolSearchEnabled = toolSearch
@@ -430,7 +431,7 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 		ArtifactV3Enabled:              artifactV3,
 		DocumentBundleRoot:             os.Getenv("YIJIE_DOCUMENT_BUNDLE_DIR"),
 		DocumentBundleSHA256:           os.Getenv("YIJIE_DOCUMENT_BUNDLE_SHA256"),
-		ArtifactMediaEnabled:           artifactV3 && os.Getenv("YIJIE_ARTIFACT_MEDIA_ENABLED") == "true" && os.Getenv("YIJIE_ENV") == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast",
+		ArtifactMediaEnabled:           artifactV3 && os.Getenv("YIJIE_ARTIFACT_MEDIA_ENABLED") == "true" && managedLocal,
 		ArtifactSynthetic:              syntheticArtifact,
 		ArtifactManifest:               artifactManifest,
 		ImageGenerationEnabled:         runtimeConfig.BuiltinMediaEnabled,

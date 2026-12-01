@@ -265,10 +265,17 @@ type turnPermissions struct {
 
 func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) {
 	if m.config.PersonalAccount {
-		if mode, selected := ctx.Value(permissionContextKey{}).(PermissionMode); selected && mode != PermissionAsk {
-			return turnPermissions{}, errors.New("personal workspace permission mode is fixed")
+		policy, reviewer, selected := personalMode(ctx)
+		if !selected {
+			return turnPermissions{}, nil
 		}
-		return turnPermissions{}, nil
+		mode := ctx.Value(permissionContextKey{}).(PermissionMode)
+		if err := m.ValidatePermissionMode(mode); err != nil {
+			return turnPermissions{}, err
+		}
+		// Keep the account's named filesystem profile. A turn may change its
+		// approval reviewer, but cannot widen access outside the chosen root.
+		return turnPermissions{ApprovalPolicy: &policy, ApprovalsReviewer: &reviewer}, nil
 	}
 	if mode, ok := ctx.Value(permissionContextKey{}).(PermissionMode); ok {
 		if err := m.ValidatePermissionMode(mode); err != nil {
@@ -287,8 +294,10 @@ func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) 
 func (m *Manager) threadPermissions(ctx context.Context) (policy, sandbox, reviewer *string, err error) {
 	mode, selected := ctx.Value(permissionContextKey{}).(PermissionMode)
 	if m.config.PersonalAccount {
-		if selected && mode != PermissionAsk {
-			return nil, nil, nil, errors.New("personal workspace permission mode is fixed")
+		if selected {
+			if e := m.ValidatePermissionMode(mode); e != nil {
+				return nil, nil, nil, e
+			}
 		}
 		return nil, nil, nil, nil
 	}
@@ -764,13 +773,15 @@ func (m *Manager) StartThread(ctx context.Context, cwd string) (ThreadInfo, erro
 	if m.config.PersonalAccount {
 		params.Sandbox = ""
 		params.Permissions = personalPermissionProfile
-		params.ApprovalPolicy = "never"
-		params.Config = personalThreadConfig(params.Config)
+		approval, reviewer, selected := personalMode(ctx)
+		params.ApprovalPolicy = approval
+		params.ApprovalsReviewer = &reviewer
+		params.Config = personalThreadPolicy(params.Config, selected)
 	}
 	if err := m.request(ctx, RuntimeMethodThreadStart, params, &response); err != nil {
 		return ThreadInfo{}, err
 	}
-	if err := m.checkPersonalThread(response); err != nil {
+	if err := m.checkPersonalThreadFor(ctx, response); err != nil {
 		return ThreadInfo{}, err
 	}
 	if ModelProfileID(ctx) != "" && (response.Model != selected.Model || response.ModelProvider != selected.Provider || response.ReasoningEffort != selected.Effort) {
@@ -876,16 +887,17 @@ func (m *Manager) resumeThread(ctx context.Context, threadID string) (ThreadInfo
 	m.forgetKimiK31Thread(threadID)
 	var response threadResponse
 	if m.config.PersonalAccount {
-		approval := "never"
+		approval, reviewer, selected := personalMode(ctx)
+		params.ApprovalsReviewer = &reviewer
 		params.Sandbox = nil
 		params.Permissions = personalPermissionProfile
 		params.ApprovalPolicy = &approval
-		params.Config = personalThreadConfig(params.Config)
+		params.Config = personalThreadPolicy(params.Config, selected)
 	}
 	if err := m.request(ctx, RuntimeMethodThreadResume, params, &response); err != nil {
 		return ThreadInfo{}, err
 	}
-	if err := m.checkPersonalThread(response); err != nil {
+	if err := m.checkPersonalThreadFor(ctx, response); err != nil {
 		return ThreadInfo{}, err
 	}
 	if ModelProfileID(ctx) != "" && (response.Model != selected.Model || response.ModelProvider != selected.Provider || response.ReasoningEffort != selected.Effort) {

@@ -10,7 +10,7 @@ func WithPersonalAdmissions(c *personalaccount.Client, owner, tenant string) Ser
 	return func(s *Service) { s.personalAdmissions = c; s.personalOwner = owner; s.personalTenant = tenant }
 }
 
-type personalExpertSubmission struct{}
+type personalMarketSubmission struct{}
 
 func (s *Service) confirmPersonalTurn(ctx context.Context, operation, thread, turn string) error {
 	if s.personalAdmissions == nil {

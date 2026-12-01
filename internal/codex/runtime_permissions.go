@@ -58,7 +58,7 @@ func permissionPolicy(mode PermissionMode) (string, string, map[string]any, erro
 }
 
 func (m *Manager) ValidatePermissionMode(mode PermissionMode) error {
-	if !m.config.RuntimePermissionsEnabled || !mode.Valid() || (m.config.PersonalAccount && mode != PermissionAsk) {
+	if !m.config.RuntimePermissionsEnabled || !mode.Valid() {
 		return errors.New("runtime permission mode is unavailable")
 	}
 	return nil

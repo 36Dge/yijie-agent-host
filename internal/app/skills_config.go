@@ -64,8 +64,12 @@ func loadSkillFeatureConfig() (SkillFeatureConfig, error) {
 	nativeRoot := os.Getenv("YIJIE_SKILL_MARKET_ROOT")
 	nativeBundle := os.Getenv("YIJIE_NATIVE_SKILL_BUNDLE_ROOT")
 	nativeSHA := os.Getenv("YIJIE_NATIVE_SKILL_BUNDLE_SHA256")
-	if nativeEnabled && (!exactLocalProfile || bundleRoot == "" || !canonicalAbsolutePath(nativeRoot) || !canonicalAbsolutePath(nativeBundle) || len(nativeSHA) != 64 || pathsOverlap(nativeRoot, nativeBundle) || pathsOverlap(nativeRoot, installRoot)) {
+	if nativeEnabled && ((!exactLocalProfile && !accountManaged) || bundleRoot == "" || !canonicalAbsolutePath(nativeRoot) || !canonicalAbsolutePath(nativeBundle) || len(nativeSHA) != 64 || pathsOverlap(nativeRoot, nativeBundle) || pathsOverlap(nativeRoot, installRoot)) {
 		return SkillFeatureConfig{}, errors.New("native Skill marketplace assembly is invalid")
+	}
+	if nativeEnabled && accountManaged && (nativeRoot != filepath.Join(filepath.Dir(os.Getenv("YIJIE_AGENT_HOST_HOME")), "skill-market") ||
+		nativeBundle != filepath.Join(filepath.Dir(bundleRoot), "skill-marketplace")) {
+		return SkillFeatureConfig{}, errors.New("invalid personal native Skill roots")
 	}
 	if !nativeEnabled && (nativeRoot != "" || nativeBundle != "" || nativeSHA != "") {
 		return SkillFeatureConfig{}, errors.New("native Skill marketplace roots require the feature profile")

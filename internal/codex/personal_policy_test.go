@@ -20,8 +20,12 @@ func TestPersonalAskKeepsAccountThreadPermissions(t *testing.T) {
 		t.Fatal("an account thread requested a different sandbox", err)
 	}
 	for _, mode := range []PermissionMode{PermissionAuto, PermissionFull} {
-		if manager.ValidatePermissionMode(mode) == nil {
-			t.Fatal("unexpected available account permission mode")
+		if err := manager.ValidatePermissionMode(mode); err != nil {
+			t.Fatal("account workspace mode rejected", err)
+		}
+		turn, e := manager.turnPermissions(WithPermissionMode(context.Background(), mode))
+		if e != nil || turn.SandboxPolicy != nil || turn.ApprovalPolicy == nil {
+			t.Fatal("personal mode widened or omitted the named policy", e)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,11 +13,31 @@ import (
 const personalPermissionProfile = "yijie-personal"
 
 func personalThreadConfig(config map[string]any) map[string]any {
+	return personalThreadPolicy(config, false)
+}
+func personalMode(ctx context.Context) (approval, reviewer string, selected bool) {
+	mode, ok := ctx.Value(permissionContextKey{}).(PermissionMode)
+	if !ok || mode == PermissionAsk {
+		return "never", "user", false
+	}
+	if mode == PermissionFull {
+		return "never", "user", true
+	}
+	if mode == PermissionAuto {
+		return "on-request", "auto_review", true
+	}
+	return "on-request", "user", true
+}
+func personalThreadPolicy(config map[string]any, writeWorkspace bool) map[string]any {
 	if config == nil {
 		config = make(map[string]any)
 	}
+	access := "read"
+	if writeWorkspace {
+		access = "write"
+	}
 	config["permissions"] = map[string]any{personalPermissionProfile: map[string]any{
-		"filesystem": map[string]any{":minimal": "read", ":workspace_roots": "read"},
+		"filesystem": map[string]any{":minimal": "read", ":workspace_roots": access},
 		"network":    map[string]any{"enabled": false},
 	}}
 	return config
@@ -54,6 +75,9 @@ func (m *Manager) checkPersonalProject(path string) error {
 	return nil
 }
 func (m *Manager) checkPersonalThread(response threadResponse) error {
+	return m.checkPersonalThreadFor(context.Background(), response)
+}
+func (m *Manager) checkPersonalThreadFor(ctx context.Context, response threadResponse) error {
 	if !m.config.PersonalAccount {
 		return nil
 	}
@@ -61,8 +85,13 @@ func (m *Manager) checkPersonalThread(response threadResponse) error {
 		Type    string `json:"type"`
 		Network bool   `json:"networkAccess"`
 	}
+	approval, _, selected := personalMode(ctx)
+	expected := "readOnly"
+	if selected {
+		expected = "workspaceWrite"
+	}
 	if response.ActiveProfile == nil || response.ActiveProfile.ID != personalPermissionProfile || response.ActiveProfile.Extends != nil ||
-		response.ApprovalPolicy != "never" || json.Unmarshal(response.Sandbox, &legacy) != nil || legacy.Type != "readOnly" || legacy.Network {
+		response.ApprovalPolicy != approval || json.Unmarshal(response.Sandbox, &legacy) != nil || legacy.Type != expected || legacy.Network {
 		return errors.New("personal Runtime permission profile unavailable")
 	}
 	return m.checkPersonalProject(response.Thread.Cwd)

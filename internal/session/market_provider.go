@@ -52,13 +52,13 @@ func (s *Service) RenewMarketScope(ctx context.Context, request broker.RenewScop
 // Provider controls are callable only from the owned Native adapter. A platform
 // credential is never a parameter or a return value in this API.
 func (s *Service) MarketProviderControl(ctx context.Context, method string, requestID provider.CanonicalId, payload provider.ProviderPayload) (provider.ProviderStatus, error) {
-	if s.personalAdmissions != nil {
+	if s.personalAdmissions != nil && (string(payload.Scope.OwnerUserId) != s.personalOwner || string(payload.Scope.TenantId) != s.personalTenant) {
 		return provider.ProviderStatus{}, marketFail(wire.ErrorCodePermissionDenied)
 	}
 	if payload.Validate() != nil || requestID.Validate() != nil {
 		return provider.ProviderStatus{}, marketFail(wire.ErrorCodeInvalidRequest)
 	}
-	current := method == "provider_auth_begin" || method == "provider_probe"
+	current := s.personalAdmissions != nil || method == "provider_auth_begin" || method == "provider_probe"
 	if err := s.ValidateMarketScope(payload.HostInstanceId, payload.Scope, current); err != nil {
 		return provider.ProviderStatus{}, err
 	}

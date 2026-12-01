@@ -159,7 +159,7 @@ func (s *Service) RegisterMarketGrant(input wire.GrantRegisterPayload) (wire.Gra
 	return s.registerMarketGrant(input, nil)
 }
 func (s *Service) registerMarketGrant(input wire.GrantRegisterPayload, snapshot *expert.TurnExpertSnapshot) (wire.GrantRegistration, error) {
-	if s.personalAdmissions != nil && (snapshot == nil || len(input.Submission.Snapshot.Selection) != 0 || input.Submission.PermissionMode != "ask") {
+	if s.personalAdmissions != nil && (string(input.Scope.OwnerUserId) != s.personalOwner || string(input.Scope.TenantId) != s.personalTenant) {
 		return wire.GrantRegistration{}, marketFail(wire.ErrorCodePermissionDenied)
 	}
 	if !s.MarketEnabled() {

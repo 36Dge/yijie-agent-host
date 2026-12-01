@@ -69,10 +69,7 @@ func (s *Service) submitMarket(ctx context.Context, input wire.SubmitPayload, ex
 		return wire.SubmissionReceipt{}, marketFail(wire.ErrorCodeAuthorityMismatch)
 	}
 	if s.personalAdmissions != nil {
-		if !expertFamily || len(grant.identity.Snapshot.Selection) != 0 || grant.identity.PermissionMode != "ask" {
-			return wire.SubmissionReceipt{}, marketFail(wire.ErrorCodePermissionDenied)
-		}
-		ctx = context.WithValue(ctx, personalExpertSubmission{}, true)
+		ctx = context.WithValue(ctx, personalMarketSubmission{}, true)
 	}
 	ctx, cancel := context.WithTimeout(ctx, marketSubmissionBudget)
 	defer cancel()
