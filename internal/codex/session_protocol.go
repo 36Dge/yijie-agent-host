@@ -265,7 +265,7 @@ type turnPermissions struct {
 
 func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) {
 	if m.config.PersonalAccount {
-		if _, selected := ctx.Value(permissionContextKey{}).(PermissionMode); selected {
+		if mode, selected := ctx.Value(permissionContextKey{}).(PermissionMode); selected && mode != PermissionAsk {
 			return turnPermissions{}, errors.New("personal workspace permission mode is fixed")
 		}
 		return turnPermissions{}, nil
@@ -286,6 +286,12 @@ func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) 
 
 func (m *Manager) threadPermissions(ctx context.Context) (policy, sandbox, reviewer *string, err error) {
 	mode, selected := ctx.Value(permissionContextKey{}).(PermissionMode)
+	if m.config.PersonalAccount {
+		if selected && mode != PermissionAsk {
+			return nil, nil, nil, errors.New("personal workspace permission mode is fixed")
+		}
+		return nil, nil, nil, nil
+	}
 	if !selected {
 		if m.config.CommandApprovalEnabled || m.config.RuntimePermissionsEnabled {
 			p, s := m.sessionApprovalPolicy(), SessionSandbox

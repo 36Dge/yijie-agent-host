@@ -310,6 +310,11 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	runtimeConfig.CommandApprovalEnabled = feat137CommandApproval
 	// FEAT-152 uses the retained native Runtime, independently of retired v6.
 	runtimeConfig.RuntimePermissionsEnabled = environment == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" && os.Getenv("YIJIE_RUNTIME_PERMISSIONS_ENABLED") == "true" && runtimeConfig.MiniMax.Enabled
+	if personalLocalProfile() && runtimeConfig.MiniMax.Enabled {
+		// Supports scheduled Ask requests and pending-approval reads. The
+		// account Runtime supplies its own fixed read-only permissions.
+		runtimeConfig.RuntimePermissionsEnabled = true
+	}
 	if os.Getenv("YIJIE_CHAT_MODELS_ENABLED") == "true" {
 		if !runtimeConfig.RuntimePermissionsEnabled {
 			return Config{}, errors.New("chat models require local demo native permissions")

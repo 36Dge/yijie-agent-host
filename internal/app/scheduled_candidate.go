@@ -48,6 +48,14 @@ func loadScheduledCandidate(hostHome, codexHome, nonce string, parentPID int) (*
 	if filepath.Base(value.WorkspaceRoot) != value.OwnerUserID || filepath.Base(filepath.Dir(value.WorkspaceRoot)) != value.TenantID || filepath.Base(filepath.Dir(filepath.Dir(value.WorkspaceRoot))) != "scheduled-workspaces" {
 		return nil, invalid
 	}
+	if personalLocalProfile() {
+		account := filepath.Dir(hostHome)
+		if filepath.Base(account) != value.TenantID || filepath.Base(filepath.Dir(account)) != value.OwnerUserID ||
+			hostHome != filepath.Join(account, "host") || codexHome != filepath.Join(account, "runtime") ||
+			value.WorkspaceRoot != filepath.Join(account, "chat", "scheduled-workspaces", value.TenantID, value.OwnerUserID) {
+			return nil, invalid
+		}
+	}
 	for _, home := range []string{hostHome, codexHome} {
 		if withinDirectory(home, value.WorkspaceRoot) || withinDirectory(value.WorkspaceRoot, home) {
 			return nil, invalid

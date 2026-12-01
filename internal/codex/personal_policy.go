@@ -37,7 +37,8 @@ func (m *Manager) checkPersonalProject(path string) error {
 	base := filepath.Dir(m.config.CodexHome)
 	tenant, owner := filepath.Base(base), filepath.Base(filepath.Dir(base))
 	managed := filepath.Join(base, "chat", "chat-workspaces", tenant, owner)
-	if containsPath(managed, cwd) && cwd != managed {
+	scheduled := filepath.Join(base, "chat", "scheduled-workspaces", tenant, owner)
+	if (containsPath(managed, cwd) && cwd != managed) || (containsPath(scheduled, cwd) && cwd != scheduled) {
 		return nil
 	}
 	operator, e := user.Current()

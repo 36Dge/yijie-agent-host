@@ -79,6 +79,9 @@ func (s *Service) nativeMarketApprovals() bool {
 }
 
 func (s *Service) MarketHello(input wire.HelloPayload) (wire.HelloResult, error) {
+	if s.personalAdmissions != nil && (string(input.OwnerUserId) != s.personalOwner || string(input.TenantId) != s.personalTenant) {
+		return wire.HelloResult{}, marketFail(wire.ErrorCodeAuthorityMismatch)
+	}
 	if !s.MarketEnabled() {
 		return wire.HelloResult{}, marketFail(wire.ErrorCodeNotReady)
 	}
@@ -156,6 +159,9 @@ func (s *Service) RegisterMarketGrant(input wire.GrantRegisterPayload) (wire.Gra
 	return s.registerMarketGrant(input, nil)
 }
 func (s *Service) registerMarketGrant(input wire.GrantRegisterPayload, snapshot *expert.TurnExpertSnapshot) (wire.GrantRegistration, error) {
+	if s.personalAdmissions != nil && (snapshot == nil || len(input.Submission.Snapshot.Selection) != 0 || input.Submission.PermissionMode != "ask") {
+		return wire.GrantRegistration{}, marketFail(wire.ErrorCodePermissionDenied)
+	}
 	if !s.MarketEnabled() {
 		return wire.GrantRegistration{}, marketFail(wire.ErrorCodeNotReady)
 	}

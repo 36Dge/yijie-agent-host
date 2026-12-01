@@ -41,6 +41,10 @@ func loadSkillFeatureConfig() (SkillFeatureConfig, error) {
 
 	bundleRoot := os.Getenv(skillBundleRootEnv)
 	installRoot := os.Getenv(skillInstallRootEnv)
+	accountManaged := personalLocalProfile() && bundleRoot != "" && os.Getenv("YIJIE_EXPERTS_ENABLED") == "true"
+	if accountManaged && (filepath.Base(bundleRoot) != "skill-packages-experts" || installRoot != filepath.Join(filepath.Dir(os.Getenv("YIJIE_AGENT_HOST_HOME")), "skills", "installed")) {
+		return SkillFeatureConfig{}, errors.New("invalid personal expert installation root")
+	}
 	if (bundleRoot == "") != (installRoot == "") {
 		return SkillFeatureConfig{}, errors.New("Skill bundle and install roots must be configured together")
 	}
@@ -70,8 +74,8 @@ func loadSkillFeatureConfig() (SkillFeatureConfig, error) {
 		NativeMarketEnabled: nativeEnabled, NativeMarketRoot: nativeRoot, NativeBundleRoot: nativeBundle, NativeBundleSHA256: nativeSHA,
 		BundleRoot:  bundleRoot,
 		InstallRoot: installRoot,
-		Read:        exactLocalProfile,
-		Manage:      exactLocalProfile,
+		Read:        exactLocalProfile || accountManaged,
+		Manage:      exactLocalProfile || accountManaged,
 	}, nil
 }
 

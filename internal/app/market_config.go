@@ -28,7 +28,8 @@ func loadMarketProfile(config *Config) error {
 		}
 		return nil
 	}
-	if os.Getenv("YIJIE_ENV") != "local" || config.Environment != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" || config.ParentPID <= 0 || config.ParentPID != os.Getppid() || !isCanonicalUUID(config.InstanceNonce) || os.Getenv("YIJIE_AGENT_HOST_INSTANCE_NONCE") != config.InstanceNonce {
+	personalExperts := personalLocalProfile() && os.Getenv("YIJIE_EXPERTS_ENABLED") == "true" && !providerOnly && acceptance == ""
+	if os.Getenv("YIJIE_ENV") != "local" || config.Environment != "local" || (os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" && !personalExperts) || config.ParentPID <= 0 || config.ParentPID != os.Getppid() || !isCanonicalUUID(config.InstanceNonce) || os.Getenv("YIJIE_AGENT_HOST_INSTANCE_NONCE") != config.InstanceNonce {
 		return errors.New("market control requires the exact Native-owned local profile")
 	}
 	if !canonicalAbsolutePath(config.HostHome) || !canonicalAbsolutePath(manifest) {

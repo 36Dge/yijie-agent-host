@@ -6,9 +6,12 @@ import (
 	"github.com/google/uuid"
 )
 
-func WithPersonalAdmissions(c *personalaccount.Client) ServiceOption {
-	return func(s *Service) { s.personalAdmissions = c }
+func WithPersonalAdmissions(c *personalaccount.Client, owner, tenant string) ServiceOption {
+	return func(s *Service) { s.personalAdmissions = c; s.personalOwner = owner; s.personalTenant = tenant }
 }
+
+type personalExpertSubmission struct{}
+
 func (s *Service) confirmPersonalTurn(ctx context.Context, operation, thread, turn string) error {
 	if s.personalAdmissions == nil {
 		return nil

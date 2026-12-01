@@ -8,6 +8,37 @@ import (
 	"testing"
 )
 
+func TestPersonalScheduledCandidateUsesAccountDirectories(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YIJIE_ENV", "local")
+	t.Setenv("YIJIE_LOCAL_PROFILE", "")
+	t.Setenv("YIJIE_LOGIN_PROFILE", "phone_sms")
+	t.Setenv("YIJIE_PERSONAL_HOST_INSTANCE", uuid.NewString())
+	for range 2 {
+		owner, tenant := uuid.NewString(), uuid.NewString()
+		base := filepath.Join(root, "accounts", owner, tenant)
+		host, runtime := filepath.Join(base, "host"), filepath.Join(base, "runtime")
+		work := filepath.Join(base, "chat", "scheduled-workspaces", tenant, owner)
+		for _, dir := range []string{host, runtime, work} {
+			if err = os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		encoded, err := json.Marshal(ScheduledCandidateConfig{SchemaVersion: 1, OwnerUserID: owner, TenantID: tenant, WorkspaceRoot: work})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(ScheduledCandidateEnvironment, string(encoded))
+		got, err := loadScheduledCandidate(host, runtime, uuid.NewString(), os.Getppid())
+		if err != nil || got == nil || got.WorkspaceRoot != work {
+			t.Fatal("account scheduled workspace not selected", err)
+		}
+	}
+}
+
 func TestFEAT155DraftCandidateConfigIsNativeAndOrdinaryDefaultStaysOff(t *testing.T) {
 	t.Setenv(ScheduledCandidateEnvironment, "")
 	got, err := loadScheduledCandidate("", "", "", 0)

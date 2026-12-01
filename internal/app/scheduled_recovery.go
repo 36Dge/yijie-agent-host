@@ -16,7 +16,12 @@ type scheduledRecoveryService interface {
 }
 
 func scheduledRecoveryEnabled() bool {
-	return os.Getenv("YIJIE_ENV") == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast"
+	return os.Getenv("YIJIE_ENV") == "local" && (os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" || personalLocalProfile())
+}
+
+func personalLocalProfile() bool {
+	return os.Getenv("YIJIE_ENV") == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "" &&
+		os.Getenv("YIJIE_LOGIN_PROFILE") == "phone_sms" && isCanonicalUUID(os.Getenv("YIJIE_PERSONAL_HOST_INSTANCE"))
 }
 
 func registerScheduledRecovery(mux *http.ServeMux, h *sessionHandler, nonce string) {

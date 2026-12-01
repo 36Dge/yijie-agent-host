@@ -212,6 +212,8 @@ type syntheticTerminalBarrier struct {
 
 type Service struct {
 	personalAdmissions   *personalaccount.Client
+	personalOwner        string
+	personalTenant       string
 	turnCredits          *turncredits.Recorder
 	builtinWeb           builtinWebAuthority
 	documentEnvironment  *documents.Environment

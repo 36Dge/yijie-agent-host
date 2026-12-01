@@ -211,7 +211,8 @@ func run(logger *slog.Logger) error {
 		}
 		serviceOptions := make([]session.ServiceOption, 0, 8)
 		if accountClient != nil {
-			serviceOptions = append(serviceOptions, session.WithPersonalAdmissions(accountClient))
+			root := filepath.Dir(config.HostHome)
+			serviceOptions = append(serviceOptions, session.WithPersonalAdmissions(accountClient, filepath.Base(filepath.Dir(root)), filepath.Base(root)))
 		}
 		if credits != nil {
 			if err = sessionStore.IndexCreditVideoHistory(credits); err != nil {

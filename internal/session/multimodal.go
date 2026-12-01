@@ -116,7 +116,7 @@ func (s *Service) startTurnV2(ctx context.Context, input StartTurnV2Input, draft
 }
 
 func (s *Service) startTurnV2Locked(ctx context.Context, input StartTurnV2Input, draft bool) (codex.TurnInfo, error) {
-	if s.personalAdmissions != nil && (draft || isMarketSubmission(ctx)) {
+	if s.personalAdmissions != nil && (draft || (isMarketSubmission(ctx) && ctx.Value(personalExpertSubmission{}) != true)) {
 		return codex.TurnInfo{}, ErrSessionNotUsable
 	}
 	if err := requireUUID("agent_session_id", input.AgentSessionID); err != nil {

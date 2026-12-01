@@ -68,6 +68,12 @@ func (s *Service) submitMarket(ctx context.Context, input wire.SubmitPayload, ex
 	if (grant.expertSnapshot != nil) != expertFamily {
 		return wire.SubmissionReceipt{}, marketFail(wire.ErrorCodeAuthorityMismatch)
 	}
+	if s.personalAdmissions != nil {
+		if !expertFamily || len(grant.identity.Snapshot.Selection) != 0 || grant.identity.PermissionMode != "ask" {
+			return wire.SubmissionReceipt{}, marketFail(wire.ErrorCodePermissionDenied)
+		}
+		ctx = context.WithValue(ctx, personalExpertSubmission{}, true)
+	}
 	ctx, cancel := context.WithTimeout(ctx, marketSubmissionBudget)
 	defer cancel()
 	if err := s.lockMarketModelOperation(ctx); err != nil {

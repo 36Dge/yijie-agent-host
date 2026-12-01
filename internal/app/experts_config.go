@@ -19,7 +19,7 @@ func loadExpertProfile(config *Config) error {
 	if !enabled {
 		return nil
 	}
-	if os.Getenv("YIJIE_ENV") != "local" || config.Environment != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" || config.ParentPID <= 0 || config.ParentPID != os.Getppid() || !isCanonicalUUID(config.InstanceNonce) || os.Getenv("YIJIE_AGENT_HOST_INSTANCE_NONCE") != config.InstanceNonce || config.MarketProviderOnly || config.Runtime.Market.Manifest == "" || !config.Runtime.RuntimePermissionsEnabled || !config.Runtime.ChatModelsEnabled || config.Runtime.FakeResponses.Enabled || config.Runtime.DynamicToolsEnabled || !config.Skills.Enabled() {
+	if os.Getenv("YIJIE_ENV") != "local" || config.Environment != "local" || (os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" && !personalLocalProfile()) || config.ParentPID <= 0 || config.ParentPID != os.Getppid() || !isCanonicalUUID(config.InstanceNonce) || os.Getenv("YIJIE_AGENT_HOST_INSTANCE_NONCE") != config.InstanceNonce || config.MarketProviderOnly || config.Runtime.Market.Manifest == "" || !config.Runtime.RuntimePermissionsEnabled || !config.Runtime.ChatModelsEnabled || config.Runtime.FakeResponses.Enabled || config.Runtime.DynamicToolsEnabled || !config.Skills.Enabled() {
 		return errors.New("experts require the exact Native-owned local model, market and managed resources profile")
 	}
 	if filepath.Base(config.Skills.BundleRoot) != "skill-packages-experts" {
