@@ -261,28 +261,29 @@ type turnPermissions struct {
 	ApprovalPolicy    *string `json:"approvalPolicy,omitempty"`
 	ApprovalsReviewer *string `json:"approvalsReviewer,omitempty"`
 	SandboxPolicy     any     `json:"sandboxPolicy,omitempty"`
+	Permissions       string  `json:"permissions,omitempty"`
+}
+
+// Opening an ordinary daily thread carries no standing full-access grant.
+func (m *Manager) executionMode(ctx context.Context) (PermissionMode, bool) {
+	if mode, ok := ctx.Value(permissionContextKey{}).(PermissionMode); ok {
+		return mode, true
+	}
+	return PermissionAsk, m.config.RuntimePermissionsEnabled
 }
 
 func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) {
-	if m.config.PersonalAccount {
-		policy, reviewer, selected := personalMode(ctx)
-		if !selected {
-			return turnPermissions{}, nil
-		}
-		mode := ctx.Value(permissionContextKey{}).(PermissionMode)
-		if err := m.ValidatePermissionMode(mode); err != nil {
-			return turnPermissions{}, err
-		}
-		// Keep the account's named filesystem profile. A turn may change its
-		// approval reviewer, but cannot widen access outside the chosen root.
-		return turnPermissions{ApprovalPolicy: &policy, ApprovalsReviewer: &reviewer}, nil
-	}
-	if mode, ok := ctx.Value(permissionContextKey{}).(PermissionMode); ok {
+	if mode, ok := m.executionMode(ctx); ok {
 		if err := m.ValidatePermissionMode(mode); err != nil {
 			return turnPermissions{}, err
 		}
 		policy, reviewer, sandbox, err := permissionPolicy(mode)
-		return turnPermissions{&policy, &reviewer, sandbox}, err
+		result := turnPermissions{ApprovalPolicy: &policy, ApprovalsReviewer: &reviewer, SandboxPolicy: sandbox}
+		if m.config.PersonalAccount {
+			result.SandboxPolicy = nil
+			result.Permissions = scopedProfile(mode)
+		}
+		return result, err
 	}
 	if m.config.CommandApprovalEnabled {
 		policy := m.sessionApprovalPolicy()
@@ -292,15 +293,7 @@ func (m *Manager) turnPermissions(ctx context.Context) (turnPermissions, error) 
 }
 
 func (m *Manager) threadPermissions(ctx context.Context) (policy, sandbox, reviewer *string, err error) {
-	mode, selected := ctx.Value(permissionContextKey{}).(PermissionMode)
-	if m.config.PersonalAccount {
-		if selected {
-			if e := m.ValidatePermissionMode(mode); e != nil {
-				return nil, nil, nil, e
-			}
-		}
-		return nil, nil, nil, nil
-	}
+	mode, selected := m.executionMode(ctx)
 	if !selected {
 		if m.config.CommandApprovalEnabled || m.config.RuntimePermissionsEnabled {
 			p, s := m.sessionApprovalPolicy(), SessionSandbox
@@ -771,17 +764,14 @@ func (m *Manager) StartThread(ctx context.Context, cwd string) (ThreadInfo, erro
 	}
 	var response threadResponse
 	if m.config.PersonalAccount {
+		mode, _ := m.executionMode(ctx)
 		params.Sandbox = ""
-		params.Permissions = personalPermissionProfile
-		approval, reviewer, selected := personalMode(ctx)
-		params.ApprovalPolicy = approval
-		params.ApprovalsReviewer = &reviewer
-		params.Config = personalThreadPolicy(params.Config, selected)
+		params.Permissions = scopedProfile(mode)
 	}
 	if err := m.request(ctx, RuntimeMethodThreadStart, params, &response); err != nil {
 		return ThreadInfo{}, err
 	}
-	if err := m.checkPersonalThreadFor(ctx, response); err != nil {
+	if err := m.checkScopedThread(ctx, response); err != nil {
 		return ThreadInfo{}, err
 	}
 	if ModelProfileID(ctx) != "" && (response.Model != selected.Model || response.ModelProvider != selected.Provider || response.ReasoningEffort != selected.Effort) {
@@ -887,17 +877,14 @@ func (m *Manager) resumeThread(ctx context.Context, threadID string) (ThreadInfo
 	m.forgetKimiK31Thread(threadID)
 	var response threadResponse
 	if m.config.PersonalAccount {
-		approval, reviewer, selected := personalMode(ctx)
-		params.ApprovalsReviewer = &reviewer
+		mode, _ := m.executionMode(ctx)
 		params.Sandbox = nil
-		params.Permissions = personalPermissionProfile
-		params.ApprovalPolicy = &approval
-		params.Config = personalThreadPolicy(params.Config, selected)
+		params.Permissions = scopedProfile(mode)
 	}
 	if err := m.request(ctx, RuntimeMethodThreadResume, params, &response); err != nil {
 		return ThreadInfo{}, err
 	}
-	if err := m.checkPersonalThreadFor(ctx, response); err != nil {
+	if err := m.checkScopedThread(ctx, response); err != nil {
 		return ThreadInfo{}, err
 	}
 	if ModelProfileID(ctx) != "" && (response.Model != selected.Model || response.ModelProvider != selected.Provider || response.ReasoningEffort != selected.Effort) {

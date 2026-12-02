@@ -26,7 +26,7 @@ func loadScheduledCandidate(hostHome, codexHome, nonce string, parentPID int) (*
 		return nil, nil
 	}
 	invalid := errors.New("scheduled native candidate configuration is invalid")
-	if len(raw) > 4096 || !scheduledRecoveryEnabled() || parentPID == 0 || !isCanonicalUUID(nonce) {
+	if len(raw) > 4096 || !managedLocalProfile() || parentPID == 0 || !isCanonicalUUID(nonce) {
 		return nil, invalid
 	}
 	var value ScheduledCandidateConfig

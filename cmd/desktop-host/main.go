@@ -89,7 +89,7 @@ func run(logger *slog.Logger) error {
 			return e
 		}
 		defer accountClient.Close()
-		credits, e = turncredits.StartPersonal(config.HostHome, accountClient, creditSourcesReady)
+		credits, e = turncredits.StartPersonal(config.HostHome, config.Runtime.CodexHome, accountClient, creditSourcesReady)
 		if e != nil {
 			return e
 		}
@@ -280,12 +280,20 @@ func run(logger *slog.Logger) error {
 		if config.ArtifactMediaEnabled {
 			serviceOptions = append(serviceOptions, session.WithArtifactMedia())
 		}
-		if config.ImageGenerationEnabled {
-			imageClient := imagegen.NewSeedreamClient(imagegen.ArkCredential(config.HostHome))
-			serviceOptions = append(serviceOptions, session.WithImageGenerator(imageClient))
-		}
-		if config.Runtime.BuiltinVideoEnabled {
-			serviceOptions = append(serviceOptions, session.WithVideoGenerator(videogen.NewSeedanceClient(imagegen.ArkCredential(config.HostHome))))
+		if config.ImageGenerationEnabled || config.Runtime.BuiltinVideoEnabled {
+			credential, e := imagegen.PlatformArkCredential(os.Getenv("YIJIE_ARK_KEYCHAIN_ACCOUNT"), config.HostHome, accountClient != nil, false)
+			if e != nil {
+				// Missing platform configuration affects only media requests.
+				credential = func(context.Context) (string, error) {
+					return "", &imagegen.ProviderError{Code: imagegen.ErrorAuthentication, CredentialReason: "not_found"}
+				}
+			}
+			if config.ImageGenerationEnabled {
+				serviceOptions = append(serviceOptions, session.WithImageGenerator(imagegen.NewSeedreamClient(credential)))
+			}
+			if config.Runtime.BuiltinVideoEnabled {
+				serviceOptions = append(serviceOptions, session.WithVideoGenerator(videogen.NewSeedanceClient(credential)))
+			}
 		}
 		if config.ScheduledCandidate != nil {
 			serviceOptions = append(serviceOptions, session.WithScheduledDraftWorkspaceRoot(config.ScheduledCandidate.WorkspaceRoot))

@@ -97,7 +97,7 @@ func (r *Recorder) Native(method string, data json.RawMessage) error {
 			return err
 		}
 		if root != Root(n.ThreadID, turn) {
-			return r.Open(root, Hash("child", n.ThreadID, turn))
+			return r.boundChild(root, n.ThreadID, turn, false)
 		}
 		if err := r.Open(root, Hash("model-coverage", n.ThreadID, turn)); err != nil {
 			return err
@@ -116,8 +116,7 @@ func (r *Recorder) Native(method string, data json.RawMessage) error {
 			return err
 		}
 		if root != Root(n.ThreadID, turn) {
-			op := Hash("child", n.ThreadID, turn)
-			return r.Confirm(root, op, op, nil)
+			return r.boundChild(root, n.ThreadID, turn, true)
 		}
 		kind := wire.Close
 		if r.binding("orphan-child", n.ThreadID) != "" {

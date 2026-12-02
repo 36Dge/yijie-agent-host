@@ -15,7 +15,7 @@ type scheduledRecoveryService interface {
 	LookupTurnOperation(string, string) (session.TurnOperation, error)
 }
 
-func scheduledRecoveryEnabled() bool {
+func managedLocalProfile() bool {
 	return os.Getenv("YIJIE_ENV") == "local" && (os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" || personalLocalProfile())
 }
 

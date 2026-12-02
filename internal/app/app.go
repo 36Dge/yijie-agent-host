@@ -236,7 +236,7 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	if err != nil {
 		return Config{}, err
 	}
-	managedLocal := environment == "local" && (os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" || personalLocalProfile())
+	managedLocal := environment == "local" && managedLocalProfile()
 	if nativeTools && (!managedLocal || runtimeConfig.FakeResponses.Enabled) {
 		return Config{}, errors.New("native tools require the local managed profile")
 	}
@@ -310,15 +310,10 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	}
 	runtimeConfig.CommandApprovalEnabled = feat137CommandApproval
 	// FEAT-152 uses the retained native Runtime, independently of retired v6.
-	runtimeConfig.RuntimePermissionsEnabled = environment == "local" && os.Getenv("YIJIE_LOCAL_PROFILE") == "demo_fast" && os.Getenv("YIJIE_RUNTIME_PERMISSIONS_ENABLED") == "true" && runtimeConfig.MiniMax.Enabled
-	if personalLocalProfile() && runtimeConfig.MiniMax.Enabled {
-		// Supports scheduled Ask requests and pending-approval reads. The
-		// account Runtime supplies its own fixed read-only permissions.
-		runtimeConfig.RuntimePermissionsEnabled = true
-	}
+	runtimeConfig.RuntimePermissionsEnabled = managedLocal && os.Getenv("YIJIE_RUNTIME_PERMISSIONS_ENABLED") == "true" && runtimeConfig.MiniMax.Enabled
 	if os.Getenv("YIJIE_CHAT_MODELS_ENABLED") == "true" {
 		if !runtimeConfig.RuntimePermissionsEnabled {
-			return Config{}, errors.New("chat models require local demo native permissions")
+			return Config{}, errors.New("chat models require managed local native permissions")
 		}
 		key, err := loadKimiAPIKey()
 		if err != nil {
@@ -415,7 +410,7 @@ func loadConfigWithDirectoryAuthority(validateDirectory directoryAuthorityValida
 	config := Config{
 		ScheduledCandidate:             candidate,
 		Environment:                    environment,
-		ScheduledRecoveryEnabled:       scheduledRecoveryEnabled(),
+		ScheduledRecoveryEnabled:       managedLocalProfile(),
 		Port:                           env("YIJIE_AGENT_HOST_PORT", "18080"),
 		HostHome:                       hostHome,
 		ParentPID:                      parentPID,
@@ -457,9 +452,9 @@ func loadNativeReasoningProfile(environment, hostHome string, runtimeConfig code
 	if err != nil || !enabled {
 		return false, err
 	}
-	if environment != "local" || os.Getenv("YIJIE_ENV") != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" ||
+	if environment != "local" || !managedLocalProfile() ||
 		!runtimeConfig.RuntimePermissionsEnabled || !runtimeConfig.MiniMax.Enabled || runtimeConfig.FakeResponses.Enabled || runtimeConfig.CommandApprovalEnabled {
-		return false, errors.New("native reasoning requires the explicit local demo_fast native MiniMax profile")
+		return false, errors.New("native reasoning requires the managed local MiniMax profile")
 	}
 	if !canonicalAbsolutePath(hostHome) || !canonicalAbsolutePath(runtimeConfig.CodexHome) {
 		return false, errors.New("native reasoning requires separate canonical absolute Host and Runtime homes")

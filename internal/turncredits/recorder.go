@@ -27,6 +27,7 @@ const legacyVersion = "cny-2026-11-28"
 var queue = []byte("events")
 var bindings = []byte("thread-bindings")
 var review = []byte("review")
+var pendingChildren = []byte("pending-bound-children")
 var unavailable = errors.New("credit ledger unavailable")
 
 type Recorder struct {
@@ -66,7 +67,7 @@ func startRecorder(home, worker, dsn, codexHome string, sourcesReady <-chan stru
 		return nil, err
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{queue, bindings, review} {
+		for _, name := range [][]byte{queue, bindings, review, pendingChildren} {
 			if _, e := tx.CreateBucketIfNotExists(name); e != nil {
 				return e
 			}
@@ -95,6 +96,7 @@ func (r *Recorder) run(codexHome string, sourcesReady <-chan struct{}) {
 	marketScanDone := r.personal != nil
 	var marketCursor string
 	nextReview := time.Now()
+	var nextChildren time.Time
 	for {
 		select {
 		case <-r.stop:
@@ -109,6 +111,10 @@ func (r *Recorder) run(codexHome string, sourcesReady <-chan struct{}) {
 				ready = true
 			default:
 			}
+		}
+		if ready && codexHome != "" && !time.Now().Before(nextChildren) {
+			_ = r.recoverBoundChildren(codexHome)
+			nextChildren = time.Now().Add(15 * time.Second)
 		}
 		if ready && !historyDone {
 			historyDone = r.importIntervals(codexHome) == nil

@@ -40,6 +40,16 @@ func TestNativeDailyReasoningConfig(t *testing.T) {
 	if enabled.FEAT134StreamingEnabled || enabled.RawReasoningV2Enabled || enabled.FEAT136CommandToolItemsEnabled || enabled.FEAT137CommandApprovalEnabled {
 		t.Fatal("daily reasoning enabled a legacy event surface")
 	}
+	t.Run("authenticated daily Host", func(t *testing.T) {
+		t.Setenv("YIJIE_LOCAL_PROFILE", "")
+		t.Setenv("YIJIE_LOGIN_PROFILE", "phone_sms")
+		t.Setenv("YIJIE_PERSONAL_HOST_INSTANCE", "17900000-0000-4000-8000-000000000001")
+		account, e := LoadConfig()
+		if e != nil || account.NativeReasoningEnabled != enabled.NativeReasoningEnabled ||
+			account.Runtime.ManagedReasoningProfile != enabled.Runtime.ManagedReasoningProfile {
+			t.Fatal("daily provider projection differs by identity", e)
+		}
+	})
 	for _, change := range []struct{ key, value string }{
 		{"YIJIE_ENV", "production"}, {"YIJIE_LOCAL_PROFILE", "default"}, {"YIJIE_RUNTIME_PERMISSIONS_ENABLED", "false"}, {"YIJIE_AGENT_HOST_HOME", filepath.Join(root, "runtime")}, {"YIJIE_NATIVE_REASONING_ENABLED", "TRUE"},
 	} {

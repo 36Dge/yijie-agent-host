@@ -12,27 +12,23 @@ import "C"
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"unsafe"
 )
 
 // ArkCredential reads only an operator-provisioned credential in this Host scope.
 // It never prompts, creates, updates, copies, unlocks or logs a credential.
 func ArkCredential(home string) func(context.Context) (string, error) {
-	return arkCredential(home, false)
+	return readArkCredential(legacyArkAccount(home), false)
 }
 
 // OperatorArkCredential is only for the explicit attended local CLI action.
 // The system owns the authorization dialog; no password or key is collected by
 // this program. Generation always uses ArkCredential, which forbids interaction.
 func OperatorArkCredential(home string) func(context.Context) (string, error) {
-	return arkCredential(home, true)
+	return readArkCredential(legacyArkAccount(home), true)
 }
 
-func arkCredential(home string, allowInteraction bool) func(context.Context) (string, error) {
-	digest := sha256.Sum256([]byte(home))
-	account := hex.EncodeToString(digest[:])
+func readArkCredential(account string, allowInteraction bool) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		if ctx.Err() != nil {
 			return "", &ProviderError{Code: ErrorRequestCanceled}

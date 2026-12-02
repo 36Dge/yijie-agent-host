@@ -146,7 +146,7 @@ func forwardModel(rec *Recorder, client *http.Client, p providerRoute, route str
 			}
 		}
 		if root != Root(thread, turn) {
-			if err := rec.Open(root, Hash("child", thread, turn)); err != nil {
+			if err := rec.boundChild(root, thread, turn, false); err != nil {
 				http.Error(w, "usage recording unavailable", 503)
 				return
 			}

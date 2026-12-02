@@ -196,15 +196,42 @@ func TestVideoGenerationCanonicalRuntimeHostAndArtifactHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case status := <-done:
-		if status != "completed" {
-			t.Fatal("turn", status)
+	deadline := time.After(30 * time.Second)
+	tick := time.NewTicker(15 * time.Millisecond)
+	defer tick.Stop()
+observe:
+	for {
+		select {
+		case status := <-done:
+			if status != "completed" {
+				t.Fatal("turn", status)
+			}
+			break observe
+		case <-tick.C:
+			for _, view := range runtime.ListRuntimeApprovals(record.CodexThreadID) {
+				if view.Status != "pending" || view.Kind != "permissions" {
+					continue
+				}
+				var params map[string]any
+				if json.Unmarshal([]byte(view.Scope), &params) != nil {
+					t.Fatal("invalid fixture approval")
+				}
+				args, _ := json.Marshal(params)
+				create := view.Reason == `Allow the yijie_media MCP server to run tool "generate_video"?` && string(args) == `{"image_indices":[],"image_mode":"none","prompt":"A blue cup"}`
+				query := view.Reason == `Allow the yijie_media MCP server to run tool "get_video_result"?` && string(args) == "{}"
+				if !create && !query {
+					t.Fatal("unrequested fixture tool")
+				}
+				if _, err := runtime.DecideRuntimeApproval(ctx, record.CodexThreadID, view.ID, "approve_once"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		case <-deadline:
+			_ = service.InterruptTurn(ctx, record.AgentSessionID, turn.ID, session.TraceContext{})
+			t.Fatal("normal video check timed out")
 		}
-	case <-time.After(30 * time.Second):
-		_ = service.InterruptTurn(ctx, record.AgentSessionID, turn.ID, session.TraceContext{})
-		t.Fatal("normal video check timed out")
 	}
+
 	_, events, _, cancel, err := service.SubscribeMediaEvents(record.AgentSessionID, "", 0)
 	if err != nil {
 		t.Fatal(err)

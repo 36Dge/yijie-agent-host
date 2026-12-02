@@ -18,8 +18,9 @@ import (
 )
 
 type turnInterval struct {
-	start, end   int64
-	child, bound bool
+	start, end           int64
+	child, bound         bool
+	thread, turn, parent string
 }
 type rolloutEnvelope struct {
 	Type      string          `json:"type"`
@@ -113,7 +114,11 @@ func (r *Recorder) readIntervals(file io.Reader, intervals map[string]turnInterv
 						}
 						key := Root(thread, e.Turn)
 						v := intervals[key]
-						v.child, v.bound = child, child && r.RootFor(thread, e.Turn) != key
+						parent := r.RootFor(thread, e.Turn)
+						v.child, v.bound = child, child && parent != key
+						if v.bound {
+							v.thread, v.turn, v.parent = thread, e.Turn, parent
+						}
 						at := env.Timestamp.UnixMilli()
 						switch e.Type {
 						case "task_started", "turn_started":
@@ -148,12 +153,7 @@ func (r *Recorder) readIntervals(file io.Reader, intervals map[string]turnInterv
 	}
 }
 
-// Import once per policy version into the durable delivery queue. Root times are
-// enqueued first. The worker updates only turns which already have billing facts.
-func (r *Recorder) importIntervals(home string) error {
-	if home == "" || r.binding("history-imported", Version) != "" {
-		return nil
-	}
+func (r *Recorder) scanIntervals(home string, selectFile func(string) bool) (map[string]turnInterval, error) {
 	intervals := map[string]turnInterval{}
 	for _, name := range []string{"sessions", "archived_sessions"} {
 		dir := filepath.Join(home, name)
@@ -172,6 +172,9 @@ func (r *Recorder) importIntervals(home string) error {
 			if !d.Type().IsRegular() || !strings.HasPrefix(d.Name(), "rollout-") || !strings.HasSuffix(d.Name(), ".jsonl") {
 				return nil
 			}
+			if !selectFile(d.Name()) {
+				return nil
+			}
 			f, err := os.Open(path)
 			if err != nil {
 				return err
@@ -180,9 +183,23 @@ func (r *Recorder) importIntervals(home string) error {
 			return r.readIntervals(f, intervals)
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return intervals, nil
+}
+
+// Import once per policy version into the durable delivery queue. Root times are
+// enqueued first. The worker updates only turns which already have billing facts.
+func (r *Recorder) importIntervals(home string) error {
+	if home == "" || r.binding("history-imported", Version) != "" {
+		return nil
+	}
+	intervals, err := r.scanIntervals(home, func(string) bool { return true })
+	if err != nil {
+		return err
+	}
+
 	select {
 	case <-r.stop:
 		return nil

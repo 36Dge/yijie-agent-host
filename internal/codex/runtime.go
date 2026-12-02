@@ -490,6 +490,11 @@ func (m *Manager) Start(ctx context.Context) (returnErr error) {
 			m.status.Model = MiniMaxModel
 		}
 	}
+	if providerErr == nil && m.config.PersonalAccount {
+		var scoped []string
+		scoped, providerErr = m.scopedPermissionArguments()
+		m.nativeConfigArgs = append(m.nativeConfigArgs, scoped...)
+	}
 	if providerErr == nil && m.config.ChatModelsEnabled {
 		var extra []string
 		if m.config.KimiK31Candidate {

@@ -193,6 +193,11 @@ func TestVideoMCPFixedRuntimeCreateQueryWaitAndExpertSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			stopApprovals := approveLocalMediaFixture(t, h.manager, thread.ID, map[string]string{
+				"generate_video":   `{"image_indices":[],"image_mode":"none","prompt":"A blue cup"}`,
+				"get_video_result": "{}", "get_artifact_status": fmt.Sprintf(`{"artifact_id":%q}`, artifactID),
+			})
+			defer stopApprovals()
 			turn := h.turn(t, profile, thread.ID, "Execute the approved local video MCP protocol check.")
 			mu.Lock()
 			received := metadata

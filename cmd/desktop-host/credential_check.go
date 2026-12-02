@@ -19,18 +19,22 @@ func checkMediaCredential(authorize bool) int {
 	home := os.Getenv("YIJIE_AGENT_HOST_HOME")
 	canonical, err := filepath.EvalSymlinks(home)
 	info, statErr := os.Stat(home)
-	if os.Getenv("YIJIE_ENV") != "local" || os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast" || !filepath.IsAbs(home) || err != nil || canonical != home || statErr != nil || !info.IsDir() {
+	personal := os.Getenv("YIJIE_LOGIN_PROFILE") == "phone_sms" && os.Getenv("YIJIE_LOCAL_PROFILE") == ""
+	if os.Getenv("YIJIE_ENV") != "local" || (!personal && os.Getenv("YIJIE_LOCAL_PROFILE") != "demo_fast") || !filepath.IsAbs(home) || err != nil || canonical != home || statErr != nil || !info.IsDir() {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ready": false, "code": "invalid_local_scope"})
 		return 2
 	}
-	lookup := imagegen.ArkCredential(home)
 	if authorize {
 		input, err := os.Stdin.Stat()
 		if err != nil || input.Mode()&os.ModeCharDevice == 0 {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ready": false, "code": "attended_operator_required"})
 			return 2
 		}
-		lookup = imagegen.OperatorArkCredential(home)
+	}
+	lookup, err := imagegen.PlatformArkCredential(os.Getenv("YIJIE_ARK_KEYCHAIN_ACCOUNT"), home, personal, authorize)
+	if err != nil {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ready": false, "code": "invalid_media_scope", "provider_requests": 0})
+		return 2
 	}
 	key, err := lookup(context.Background())
 	ready := err == nil && key != "" && strings.TrimSpace(key) == key && !strings.ContainsAny(key, "\x00\r\n")

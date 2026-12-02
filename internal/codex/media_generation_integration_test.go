@@ -171,6 +171,11 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			stopApprovals := approveLocalMediaFixture(t, h.manager, thread.ID, map[string]string{
+				"generate_image":      `{"prompt":"A blue ceramic cup","use_current_reference":false}`,
+				"get_artifact_status": fmt.Sprintf(`{"artifact_id":%q}`, artifactID),
+			})
+			defer stopApprovals()
 			turn := h.turn(t, profile, thread.ID, "Run the approved local image MCP protocol check.")
 			mu.Lock()
 			received := metadata
@@ -198,4 +203,50 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Exercise the same one-shot decision as the desktop permission dialog. Only the
+// listed arguments on this fixture's own Runtime thread can receive approval.
+func approveLocalMediaFixture(t *testing.T, manager *Manager, thread string, allowed map[string]string) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(15 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			for _, view := range manager.ListRuntimeApprovals(thread) {
+				if view.Kind != "permissions" || view.Status != "pending" {
+					continue
+				}
+				for tool, scope := range allowed {
+					server := "yijie_media"
+					if tool == "get_artifact_status" {
+						server = "yijie_artifacts"
+					}
+					if view.Reason != fmt.Sprintf("Allow the %s MCP server to run tool %q?", server, tool) {
+						continue
+					}
+					var params map[string]any
+					if json.Unmarshal([]byte(view.Scope), &params) != nil {
+						continue
+					}
+					encoded, err := json.Marshal(params)
+					if err != nil || string(encoded) != scope {
+						continue
+					}
+					if _, err = manager.DecideRuntimeApproval(ctx, thread, view.ID, "approve_once"); err != nil && ctx.Err() == nil {
+						t.Errorf("approve local %s: %v", tool, err)
+						return
+					}
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }

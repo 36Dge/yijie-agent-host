@@ -17,11 +17,11 @@ type PersonalSink interface {
 
 type personalBinding struct{ Send, Thread, Turn uuid.UUID }
 
-func StartPersonal(home string, sink PersonalSink, ready <-chan struct{}) (*Recorder, error) {
+func StartPersonal(home, runtimeHome string, sink PersonalSink, ready <-chan struct{}) (*Recorder, error) {
 	if sink == nil {
 		return nil, unavailable
 	}
-	return startRecorder(home, "", "", "", ready, sink)
+	return startRecorder(home, "", "", runtimeHome, ready, sink)
 }
 
 // Persist the association before confirming to the server. A delayed fact or

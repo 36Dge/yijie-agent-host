@@ -164,7 +164,7 @@ func TestFEAT155RecoveryExactLocalRegistration(t *testing.T) {
 		t.Setenv("YIJIE_ENV", pair[0])
 		t.Setenv("YIJIE_LOCAL_PROFILE", pair[1])
 		want := pair[0] == "local" && pair[1] == "demo_fast"
-		if scheduledRecoveryEnabled() != want {
+		if managedLocalProfile() != want {
 			t.Fatal(pair)
 		}
 	}
