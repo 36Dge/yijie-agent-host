@@ -10,7 +10,9 @@
 
 凭据仍是 `imagegen.ArkCredential(HostHome)`，沿用 Seedream 的服务名、账户作用域和非交互读取。用户无需安装 MCP 或提供 Key；运营方必须对最终受管可执行文件完成原条目的访问预置，并核验相同 Key 的 Seedance 模型资格。只读凭据可用不等于模型资格或费用验收。
 
-开发回退：正常退出 App 后以 `YIJIE_FEAT173_VIDEO_MCP=false pnpm client:dev` 重开，同 Home/Runtime/图片能力保留；不删除视频记录。公开发布、Git 提交/推送不在本次授权范围。正常启动和真实生成的最终证据以元仓 FEAT-173 实施记录为准。
+该阶段的关闭视频开关仅用于原 Demo 启动器。日常账号版使用安装级媒体配置，并在当前账号会话中交付和计费。[账号版运行记录](../../yijie/docs/features/FEAT-179-account-first-daily-demo-migration/08-verification-report.md)
+
+公开发布、Git 提交/推送不在本次授权范围。正常启动和真实生成的最终证据以元仓 FEAT-173 实施记录为准。
 
 局部验证覆盖同源契约、真实固定 Runtime/adapter 的两主聊 namespace、完整 Host admission→media 事件→资源→ACK、重复创建/停止/迟到响应/节流/恢复/清理/专家阻断。普通 MP4 fixture 不代表 Seedance 输出；真实生成、编码播放和保存必须在独立费用授权后完成。
 
