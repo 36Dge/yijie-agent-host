@@ -15,6 +15,13 @@ import (
 // The private startup pipe is the only additional carrier; no second vault copy
 // or public provider/control field is created.
 func NewOwnerWithModelCredential(manifest, home, key string) (*Owner, error) {
+	return NewProductOwner(manifest, home, key, AccountWebCA{})
+}
+
+// AccountWebCA is public trust material for the loopback account API only.
+type AccountWebCA struct{ Path, SHA256 string }
+
+func NewProductOwner(manifest, home, key string, webCA AccountWebCA) (*Owner, error) {
 	owner, err := NewOwnerWithStorage(manifest, home)
 	if err != nil {
 		return nil, err
@@ -22,6 +29,7 @@ func NewOwnerWithModelCredential(manifest, home, key string) (*Owner, error) {
 	if key != "" && len(key) <= wire.KimiModelCredentialMaxKeyBytes && !strings.ContainsFunc(key, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		owner.kimiModelKey = key
 	}
+	owner.webCA = webCA
 	return owner, nil
 }
 

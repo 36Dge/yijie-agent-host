@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,7 +195,7 @@ func TestMediaGenerationPublishedReceiptSurvivesLaterStop(t *testing.T) {
 			} else {
 				service.cancelImageTurn(testThreadID, testTurnID)
 			}
-			got := service.completeImageCall(testThreadID, turn, result)
+			got := service.completeImageCall(t.Context(), testThreadID, turn, result)
 			if got.Code != media.GenerateCodeOk || got.Status != media.GenerateStatusStaged || got.ArtifactId != result.ArtifactId || *calls != 1 {
 				t.Fatalf("later stop rewrote a published receipt: %+v", got)
 			}
@@ -207,5 +208,95 @@ func TestMediaGenerationPublishedReceiptSurvivesLaterStop(t *testing.T) {
 				t.Fatal("later stop added a conflicting artifact terminal")
 			}
 		})
+	}
+}
+
+func TestImageInputRejectionStopsOnlyUnreservedOwnedTurn(t *testing.T) {
+	req := media.RejectInputRequest{ThreadId: testThreadID, TurnId: testTurnID}
+	for _, scenario := range []string{"rejected", "reference unavailable", "in flight", "published", "expert", "video", "old turn"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			service, calls := mediaFixture(t, scenario == "expert")
+			stops := 0
+			service.runtime.(*fakeRuntime).interrupt = func(thread, turn string) error {
+				if thread != testThreadID || turn != testTurnID {
+					t.Fatal("unexpected interrupt target")
+				}
+				stops++
+				return nil
+			}
+			valid := providerMediaCall(map[string]any{"prompt": "A blue ceramic cup"})
+			wantStops := 0
+			switch scenario {
+			case "rejected":
+				wantStops = 1
+			case "reference unavailable":
+				wantStops = 1
+				noReference := valid
+				noReference.Input.UseCurrentReference = true
+				if got := service.GenerateImage(ctx, noReference); got.Code != media.GenerateCodeInputUnsupported {
+					t.Fatal(got)
+				}
+			case "in flight":
+				service.imageTurns[testThreadID].called = true
+			case "published":
+				if got := service.GenerateImage(ctx, valid); got.Code != media.GenerateCodeOk {
+					t.Fatal(got)
+				}
+			case "video":
+				service.imageTurns[testThreadID].videoAdmitted = true
+			case "old turn":
+				prepareNextImageTurn(t, service)
+				bindNextImageTurn(t, service)
+			}
+			for range 2 {
+				if err := service.RejectImageInput(ctx, req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if stops != wantStops {
+				t.Fatalf("native interrupts=%d, want %d", stops, wantStops)
+			}
+			if wantStops == 1 {
+				if got := service.GenerateImage(ctx, valid); got.Code != media.GenerateCodeInputUnsupported || *calls != 0 {
+					t.Fatal("rejected turn dispatched", got)
+				}
+				prepareNextImageTurn(t, service)
+				bindNextImageTurn(t, service)
+				if got := service.GenerateImage(ctx, nextImageRequest()); got.Code != media.GenerateCodeOk || *calls != 1 {
+					t.Fatal("new user turn did not generate", got)
+				}
+			}
+		})
+	}
+}
+
+func TestImageInputRejectionSharesConcurrentStop(t *testing.T) {
+	service, calls := mediaFixture(t, false)
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	var stops atomic.Int32
+	service.runtime.(*fakeRuntime).interrupt = func(_, _ string) error {
+		stops.Add(1)
+		entered <- struct{}{}
+		<-release
+		return nil
+	}
+	req := media.RejectInputRequest{ThreadId: testThreadID, TurnId: testTurnID}
+	rejections := make(chan error, 2)
+	go func() { rejections <- service.RejectImageInput(t.Context(), req) }()
+	<-entered
+	go func() { rejections <- service.RejectImageInput(t.Context(), req) }()
+	image := make(chan media.GenerateCode, 1)
+	go func() {
+		image <- service.GenerateImage(t.Context(), providerMediaCall(map[string]any{"prompt": "A ceramic cup"})).Code
+	}()
+	close(release)
+	for range 2 {
+		if err := <-rejections; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := <-image; got != media.GenerateCodeInputUnsupported || stops.Load() != 1 || *calls != 0 {
+		t.Fatalf("outcome=%s stops=%d images=%d", got, stops.Load(), *calls)
 	}
 }

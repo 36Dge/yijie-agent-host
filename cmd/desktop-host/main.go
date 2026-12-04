@@ -84,11 +84,16 @@ func run(logger *slog.Logger) error {
 		if e != nil || dsn != "" || config.HostHome == "" || config.Runtime.CodexHome == "" {
 			return errors.New("personal Host configuration unavailable")
 		}
-		accountClient, e = personalaccount.New(os.Getenv("YIJIE_PERSONAL_HOME"), instance)
+		accountHome := os.Getenv("YIJIE_PERSONAL_HOME")
+		accountClient, e = personalaccount.New(accountHome, instance)
 		if e != nil {
 			return e
 		}
 		defer accountClient.Close()
+		if config.Runtime.BuiltinWebEnabled && strings.TrimSuffix(os.Getenv("YIJIE_WEB_API_ORIGIN"), "/") == "https://localhost:19443" {
+			config.Runtime.Market.WebCA.Path = filepath.Join(accountHome, "ca.pem")
+			config.Runtime.Market.WebCA.SHA256 = accountClient.RootSHA256()
+		}
 		credits, e = turncredits.StartPersonal(config.HostHome, config.Runtime.CodexHome, accountClient, creditSourcesReady)
 		if e != nil {
 			return e

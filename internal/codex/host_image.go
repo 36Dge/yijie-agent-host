@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	media "github.com/36Dge/yijie-agent-host/internal/contracts/mediageneration"
 	wire "github.com/36Dge/yijie-agent-host/internal/contracts/runtimehostimages"
 )
 
@@ -19,7 +20,7 @@ func (m *Manager) imageOnlyToolInstructions(ctx context.Context) string {
 	if ImageRoute(ctx) != "builtin" {
 		return "\nYiJie images: the explicitly selected expert owns this conversation's image capability. Use only its configured MCP tools. If the expert, tool, credential or required capability is unavailable, or execution fails or has an unknown outcome, report that status and retain the expert selection. Never switch to YiJie's builtin image generation, another provider, or an image CLI. Do not ask for provider keys."
 	}
-	return "\nYiJie images: use yijie_media.generate_image for an explicit image creation request, discovering it with native tool search when its definition is not visible. Do not use an image CLI or ask for provider keys. Set use_current_reference only for the user's single current-turn reference, never for image analysis. A staged image is not yet committed; use the existing get_artifact_status to check delivery. Failed or unknown results do not authorize automatic resubmission."
+	return "\nYiJie images: " + media.ToolDescription
 }
 
 type HostImageHandler func(context.Context, wire.HostImageGenerateParams) bool

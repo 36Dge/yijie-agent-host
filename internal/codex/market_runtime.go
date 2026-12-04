@@ -17,7 +17,10 @@ import (
 )
 
 // MarketConfig is private process assembly, never a renderer or HTTP DTO.
-type MarketConfig struct{ Manifest, LibraryHome, HostInstanceID, LocalAcceptance string }
+type MarketConfig struct {
+	Manifest, LibraryHome, HostInstanceID, LocalAcceptance string
+	WebCA                                                  marketbroker.AccountWebCA
+}
 
 func (c MarketConfig) enabled() bool { return c.Manifest != "" }
 func (c MarketConfig) validate() error {
@@ -116,7 +119,7 @@ func (m *Manager) StartMarketProvider(ctx context.Context) error {
 	if m.config.Market.LocalAcceptance != "" {
 		owner, err = marketbroker.NewLocalAcceptanceOwner(m.config.Market.Manifest, m.config.Market.LibraryHome, m.config.Market.LocalAcceptance)
 	} else {
-		owner, err = marketbroker.NewOwnerWithModelCredential(m.config.Market.Manifest, m.config.Market.LibraryHome, kimiKey)
+		owner, err = marketbroker.NewProductOwner(m.config.Market.Manifest, m.config.Market.LibraryHome, kimiKey, m.config.Market.WebCA)
 	}
 	if err != nil {
 		return err

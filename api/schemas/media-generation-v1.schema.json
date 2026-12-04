@@ -14,11 +14,13 @@
       "properties": {
         "prompt": {
           "type": "string",
+          "description": "Image brief, 1 to 1500 Unicode characters. Prefer the user's wording and preserve literal label text.",
           "minLength": 1,
           "maxLength": 1500
         },
         "use_current_reference": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Use false for text-only creation. Use true only for the user's single current-turn reference image."
         }
       }
     },
@@ -44,6 +46,15 @@
         "input": {
           "$ref": "#/$defs/GenerateInput"
         }
+      }
+    },
+    "RejectInputRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thread_id", "turn_id"],
+      "properties": {
+        "thread_id": {"type": "string", "minLength": 36, "maxLength": 36},
+        "turn_id": {"type": "string", "minLength": 36, "maxLength": 36}
       }
     },
     "GenerateStatus": {
@@ -157,7 +168,7 @@
     "server": "yijie_media",
     "path": "/media/mcp",
     "tool": "generate_image",
-    "description": "易界内置图片生成 / Seedream image generation. For conversations with no selected expert, generate one image explicitly requested by the user, optionally using their single current-turn reference. A selected expert never falls back to this tool, including unavailable, failed, unsupported or unknown outcomes. Do not generate for image analysis. A blocked/unknown result does not authorize retry or a different provider. Images use the desktop Artifact viewer; staged is not yet committed. Discover this tool through native tool search; do not use an image CLI or ask for provider keys.",
+    "description": "易界内置图片生成 / Seedream image generation. Use yijie_media.generate_image once for an explicitly requested image when no expert is selected. Discover it through native tool search if needed. Send exactly prompt (nonblank string, at most 1500 Unicode characters) and use_current_reference (boolean). When the user supplies a complete brief within the limit, pass it in its original language without expanding or translating it. Preserve literal labels, composition and exclusions. Condense longer briefs before the first call. If the required details cannot fit, ask the user to shorten the brief. Use false for text alone, true only for the user's single current-turn reference image. Never generate for image analysis or switch from a selected expert. On rejection, failure or unknown outcome, report the reason and end the image task. Never try parameter variants, local commands, scripts, fonts, workctl, another provider or provider keys as a fallback. For staged success use get_artifact_status to confirm desktop delivery.",
     "input": "#/$defs/GenerateInput",
     "output": "#/$defs/GenerateResult",
     "annotations": {
@@ -178,7 +189,13 @@
     "response": "#/$defs/GenerateResult",
     "max_request_bytes": 16384,
     "max_response_bytes": 16384,
-    "binding_wait_milliseconds": 5000
+    "binding_wait_milliseconds": 5000,
+    "input_rejection": {
+      "method": "POST",
+      "path": "/internal/media-generation/v1/reject-input",
+      "request": "#/$defs/RejectInputRequest",
+      "response": "204 on handled notification, including a stale or already settled turn. Same dedicated media bridge authority as generate-image."
+    }
   },
   "x-authority": {
     "identity": "Gateway reads threadId and x-codex-turn-metadata.turn_id from native MCP metadata. Host validates its owned root operation and waits only for that prepared turn to receive the authoritative Runtime binding; timeout, cancellation or a different binding never dispatches a provider.",
@@ -187,7 +204,8 @@
     "credentials": "Operator-provisioned application credential; non-interactive lookup, never model or end-user supplied.",
     "runtime": "Existing fixed Runtime; yijie_host_images=false and features.image_generation=false. No dynamic image tool or host image reverse producer.",
     "selection": "An explicitly selected expert excludes builtin generation. Unavailable resources, credentials, tools, unsupported input, failure and unknown outcomes preserve that selection and report status; only an explicit user change/removal of the expert can change routing.",
-    "terminal": "A terminal notification or delayed interruption can close only its matching image turn, using native persisted identity if binding is still pending. A published success is immutable: a later cancellation must not replace that receipt or publish a second terminal."
+    "terminal": "A terminal notification or delayed interruption can close only its matching image turn, using native persisted identity if binding is still pending. A published success is immutable: a later cancellation must not replace that receipt or publish a second terminal.",
+    "invalid_input": "A rejected MCP input never dispatches. The gateway reports only native thread/turn identity to Host before returning an invalid-params diagnostic without prompt content. Host closes the matching, unreserved builtin image turn through native turn/interrupt, including a reference choice unsupported by the bound turn. In-flight or published media and selected experts keep their existing ownership. A settled provider failure or unknown result retains its receipt and ends the owning image turn. Pending and conflicting calls cannot interrupt the original operation. A new user turn is independent."
   },
   "x-expert-routes": [
     {

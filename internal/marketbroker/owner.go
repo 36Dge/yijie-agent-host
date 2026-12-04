@@ -64,6 +64,7 @@ type ownerState struct {
 	stdin                *os.File
 	modelKeyWriter       *os.File
 	kimiModelKey         string // existing model snapshot; private startup pipe only
+	webCA                AccountWebCA
 	localAcceptance      string // explicit isolated profile, never inherited ambient authority
 	done                 chan struct{}
 	exitErr              error // published before done closes
@@ -224,6 +225,9 @@ func (o *Owner) start(ctx context.Context, processKey string) error {
 		command = exec.Command(build.Binary, localAcceptanceArgument(), o.localAcceptance)
 	}
 	command.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", RuntimeCapabilityEnvironment + "=" + capability}
+	if o.webCA.Path != "" {
+		command.Env = append(command.Env, "YIJIE_WEB_ACCOUNT_CA_PATH="+o.webCA.Path, "YIJIE_WEB_ACCOUNT_CA_SHA256="+o.webCA.SHA256)
+	}
 	if o.libraryHome != "" {
 		command.Env = append(command.Env, "YIJIE_MARKET_WORKER_HOME="+o.libraryHome, "CODEX_HOME="+o.libraryHome)
 	}

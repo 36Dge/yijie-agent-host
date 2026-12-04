@@ -5,8 +5,10 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	web "github.com/36Dge/yijie-agent-host/internal/contracts/builtinweb"
 	media "github.com/36Dge/yijie-agent-host/internal/contracts/mediageneration"
@@ -72,6 +74,12 @@ func projectNativeMcp(wire nativeWireItem, out *native.NativeItem, searchDetails
 	if wire.Server == "yijie_media" && wire.Tool == media.ToolName {
 		nativeOperationDisplay(out, "生成图片", "易界内置")
 		out.ArgumentsSummary = nativeString("生成一张图片")
+		if issue := imageInputSummary(wire.Arguments); issue != "" {
+			// A native interrupt can precede the tool result. The arguments
+			// remain authoritative on both the live item and history replay.
+			nativeOperationDisplay(out, "生成图片 · "+issue, "易界内置")
+			out.ArgumentsSummary = nativeString(issue)
+		}
 		if len(wire.Result) == 0 || string(wire.Result) == "null" {
 			return
 		}
@@ -307,6 +315,29 @@ func projectNativeMcp(wire nativeWireItem, out *native.NativeItem, searchDetails
 			display.Texts[index].Text = value
 		}
 	}
+}
+
+func imageInputSummary(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var input media.GenerateInput
+	if json.Unmarshal(raw, &input) == nil {
+		return ""
+	}
+	var args map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &args)
+	var prompt string
+	if json.Unmarshal(args["prompt"], &prompt) != nil || strings.TrimSpace(prompt) == "" || strings.ContainsRune(prompt, 0) {
+		return "缺少有效的图片描述"
+	}
+	if n := utf8.RuneCountInString(prompt); n > media.PromptMaxCharacters {
+		return fmt.Sprintf("图片描述共 %d 个字符，上限为 %d 个字符", n, media.PromptMaxCharacters)
+	}
+	if flag := string(args["use_current_reference"]); flag != "true" && flag != "false" {
+		return "参考图选择须为布尔值，纯文字生图使用 false"
+	}
+	return "仅接受图片描述和参考图选择两个字段"
 }
 
 // Keep the retired wire family's closed shape. This adapter strips only the

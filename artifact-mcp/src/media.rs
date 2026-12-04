@@ -1,6 +1,8 @@
 //! Application-owned media MCP; the Host retains admission, provider and Artifact ownership.
 use crate::Startup;
 use rmcp::{ErrorData, RoleServer, ServerHandler, model::*, service::RequestContext};
+use serde::Deserialize;
+use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
 #[allow(dead_code)]
@@ -15,7 +17,37 @@ pub(crate) struct MediaGateway {
 }
 
 fn unavailable() -> ErrorData {
-    ErrorData::internal_error("易界内置生图暂不可用", None)
+    ErrorData::internal_error(
+        "易界内置生图状态暂未确认。请直接报告状态，结束本次生图；不要重试或改用本地命令。",
+        None,
+    )
+}
+
+fn image_input(arguments: serde_json::Map<String, Value>) -> Result<wire::GenerateInput, String> {
+    let value = Value::Object(arguments);
+    wire::GenerateInput::deserialize(&value).map_err(|_| {
+        let limit = wire::PROMPT_MAX_CHARACTERS;
+        let reason = match value.get("prompt").and_then(Value::as_str) {
+            None => "缺少字符串字段 prompt".into(),
+            Some(prompt) if prompt.chars().count() > limit => {
+                format!(
+                    "图片描述共 {} 个字符，上限为 {limit} 个字符",
+                    prompt.chars().count()
+                )
+            }
+            Some(prompt) if prompt.trim().is_empty() || prompt.contains('\0') => {
+                "图片描述为空或含有不可用字符".into()
+            }
+            _ if !value
+                .get("use_current_reference")
+                .is_some_and(Value::is_boolean) =>
+            {
+                "use_current_reference 必须是布尔值，纯文字生图使用 false".into()
+            }
+            _ => "只接受 prompt 和 use_current_reference 两个字段".into(),
+        };
+        format!("{reason}。此次调用未提交生成。请直接报告原因，勿重试、换参数或执行本地命令。")
+    })
 }
 
 impl MediaGateway {
@@ -82,10 +114,6 @@ impl ServerHandler for MediaGateway {
         if request.name != wire::TOOL_NAME {
             return Err(unavailable());
         }
-        let input: wire::GenerateInput = serde_json::from_value(serde_json::Value::Object(
-            request.arguments.ok_or_else(unavailable)?,
-        ))
-        .map_err(|_| ErrorData::invalid_params("需要图片描述和当前参考图选择", None))?;
         let thread = context
             .meta
             .0
@@ -99,13 +127,46 @@ impl ServerHandler for MediaGateway {
             .and_then(|v| v.get("turn_id"))
             .and_then(|v| v.as_str())
             .ok_or_else(unavailable)?;
+        let capability = self.config.media.as_ref().ok_or_else(unavailable)?;
+        let input = match image_input(request.arguments.unwrap_or_default()) {
+            Ok(input) => input,
+            Err(reason) => {
+                let rejection = wire::RejectInputRequest {
+                    thread_id: thread.into(),
+                    turn_id: turn.into(),
+                };
+                rejection.validate().map_err(|_| unavailable())?;
+                // Keep the tool pending until the Host has stopped this exact turn.
+                // Only native identity crosses the bridge, never rejected arguments.
+                let notification = self
+                    .client
+                    .post(format!(
+                        "{}{}",
+                        self.config.host_origin,
+                        wire::REJECT_INPUT_PATH
+                    ))
+                    .bearer_auth(&capability.host_token)
+                    .json(&rejection)
+                    .timeout(Duration::from_secs(20))
+                    .send();
+                let confirmed = tokio::select! {
+                    _ = context.ct.cancelled() => false,
+                    response = notification => response.is_ok_and(|r| r.status() == reqwest::StatusCode::NO_CONTENT),
+                };
+                let message = if confirmed {
+                    reason
+                } else {
+                    format!("{reason} 宿主未确认本轮停止状态。")
+                };
+                return Err(ErrorData::invalid_params(message, None));
+            }
+        };
         let body = wire::GenerateRequest {
             thread_id: thread.into(),
             turn_id: turn.into(),
             input,
         };
         body.validate().map_err(|_| unavailable())?;
-        let capability = self.config.media.as_ref().ok_or_else(unavailable)?;
         let send = self
             .client
             .post(format!("{}{}", self.config.host_origin, wire::PRIVATE_PATH))
@@ -152,5 +213,54 @@ impl ServerHandler for MediaGateway {
         result.content.push(Content::text(instruction));
         result.is_error = Some(!success);
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn image_prompt_boundaries_and_closed_arguments() {
+        let parse = |value: Value| image_input(value.as_object().unwrap().clone());
+        let limit = wire::PROMPT_MAX_CHARACTERS;
+        let exact = "🟦".repeat(limit);
+        let valid = parse(json!({"prompt":exact, "use_current_reference":false})).unwrap();
+        assert_eq!(valid.prompt, exact);
+        assert!(!valid.use_current_reference);
+        assert!(parse(json!({"prompt":"瓶身保留「蓝」", "use_current_reference":true})).is_ok());
+        for (input, message) in [
+            (
+                json!({"prompt":"蓝".repeat(1737),"use_current_reference":false}),
+                "1737 个字符，上限为 1500",
+            ),
+            (
+                json!({"prompt":"🟦".repeat(limit + 1),"use_current_reference":false}),
+                "1501 个字符",
+            ),
+            (
+                json!({"description":"普通杯子", "use_current_reference":false}),
+                "字符串字段 prompt",
+            ),
+            (
+                json!({"prompt":"普通杯子", "use_current_reference":"false"}),
+                "必须是布尔值",
+            ),
+            (json!({"prompt":"普通杯子"}), "必须是布尔值"),
+            (
+                json!({"prompt":"  ", "use_current_reference":false}),
+                "描述为空",
+            ),
+            (
+                json!({"prompt":"普通杯子", "use_current_reference":false, "aspect_ratio":"4:5"}),
+                "两个字段",
+            ),
+        ] {
+            let error = parse(input).unwrap_err();
+            assert!(
+                error.contains(message) && error.contains("勿重试") && !error.contains("普通杯子")
+            );
+        }
     }
 }

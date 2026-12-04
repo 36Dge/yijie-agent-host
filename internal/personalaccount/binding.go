@@ -25,7 +25,13 @@ import (
 
 var unavailable = errors.New("personal host binding unavailable")
 
-type Client struct{ http *http.Client }
+type Client struct {
+	http       *http.Client
+	rootSHA256 string
+}
+
+// RootSHA256 identifies the CA already verified for this account at startup.
+func (c *Client) RootSHA256() string { return c.rootSHA256 }
 
 func privateFile(p string) ([]byte, error) {
 	f, e := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
@@ -93,7 +99,7 @@ func New(home string, instance uuid.UUID) (*Client, error) {
 		return nil, unavailable
 	}
 	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}}}
-	return &Client{&http.Client{Transport: tr, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	return &Client{http: &http.Client{Transport: tr, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, rootSHA256: hex.EncodeToString(sum[:])}, nil
 }
 func (c *Client) call(ctx context.Context, id uuid.UUID, operation string, body []byte, status int, out any) error {
 	req, e := http.NewRequestWithContext(ctx, http.MethodPost, "https://localhost:19444/internal/v1/personal-sends/"+id.String()+"/"+operation, bytes.NewReader(body))

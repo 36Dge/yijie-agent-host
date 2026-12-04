@@ -6,6 +6,14 @@
 
 `contract-impact = semantic`：调整 Host 提供给 Runtime 的模型指令，以及已选检索连接器时的既有 `web_search=disabled` 配置适用范围。Owner/消费者为本次用户授权的本机易界客户端、Host 和固定 Runtime。HTTP/IPC/MCP schema、审批、沙箱、历史格式及凭据不变；公共 Contracts 变更为 N/A。使用既有 `thread/start` / `thread/resume` 的 base/developer instructions 和 config，不新增 Runtime 补丁、依赖或执行拦截器。部署为固定开发入口正常退出后增量重启；回滚使用相同入口恢复 Host 源码及其来源记录，无数据迁移。
 
+## 本机账号 API 的证书和诊断
+
+短信账号的三个 `yijie_web` 工具通过 `https://localhost:19443` 提交检索。Host 把账号启动时核验的 `ca.pem` 路径和 SHA-256 作为 `YIJIE_WEB_ACCOUNT_CA_PATH`、`YIJIE_WEB_ACCOUNT_CA_SHA256` 交给产品 worker。网关校验文件、权限、指纹及单张 PEM 证书，为此地址使用 rustls、TLS 1.3 和这一项信任根。
+
+证书错误记录在账号 Host 目录下的 `market-worker/library-home/diagnostics/provider/<operation-id>.jsonl`。归档达到容量上限时，最近一次记录位于 `diagnostics/latest-call/kimi-web.jsonl`（相对 library-home）。按 `stage=web_gateway_tls` 查找，`reason` 区分 `ca_pin_mismatch`、`unknown_issuer`、`certificate_expired`、`hostname_mismatch` 等原因。
+
+这项本机配置的 `contract-impact = additive`。升级时先构建新的 worker，再从日常入口正常重开账号客户端以加载配套 Host 和 worker。检索的公开请求、回执以及审批和计费沿用原有契约。
+
 ## 当前路由
 
 - 普通新对话的连接器选集默认为空。全局安装、启用、启动重连仅使连接器可选，不会将其自动加入对话。当前对话的选集来自 Desktop composer，提交时冻结。

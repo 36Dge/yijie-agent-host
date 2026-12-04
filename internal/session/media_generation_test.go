@@ -19,9 +19,17 @@ func TestMediaGenerationCredentialFailureKeepsPublicOutcomeAndDoesNotRepeat(t *t
 		return imagegen.Result{}, &imagegen.ProviderError{Code: imagegen.ErrorAuthentication, CredentialReason: "authorization_required", KeychainStatus: -25308}
 	}), nil)
 	request := providerMediaCall(map[string]any{"prompt": "A studio lamp"})
+	stops := 0
+	service.runtime.(*fakeRuntime).interrupt = func(thread, turn string) error {
+		if thread != testThreadID || turn != testTurnID {
+			t.Fatal("unexpected terminal image turn")
+		}
+		stops++
+		return nil
+	}
 	first := service.GenerateImage(context.Background(), request)
 	second := service.GenerateImage(context.Background(), request)
-	if first.Code != media.GenerateCodeServiceUnavailable || first.Status != media.GenerateStatusBlocked || first != second || calls != 1 {
+	if first.Code != media.GenerateCodeServiceUnavailable || first.Status != media.GenerateStatusBlocked || first != second || calls != 1 || stops != 1 {
 		t.Fatalf("credential failure changed the public receipt or repeated generation: %+v %+v calls=%d", first, second, calls)
 	}
 	_, replay, _, cancel, err := service.SubscribeEventsV3(testSessionID, "", 0)

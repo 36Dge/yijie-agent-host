@@ -127,6 +127,61 @@ func (v *GenerateRequest) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type RejectInputRequest struct {
+	ThreadId string `json:"thread_id"`
+	TurnId   string `json:"turn_id"`
+}
+
+func (v RejectInputRequest) Validate() error {
+	if utf8.RuneCountInString(string(v.ThreadId)) < 36 {
+		return errors.New("invalid broker text")
+	}
+	if utf8.RuneCountInString(string(v.ThreadId)) > 36 {
+		return errors.New("invalid broker text")
+	}
+	if utf8.RuneCountInString(string(v.TurnId)) < 36 {
+		return errors.New("invalid broker text")
+	}
+	if utf8.RuneCountInString(string(v.TurnId)) > 36 {
+		return errors.New("invalid broker text")
+	}
+	return nil
+}
+func (v *RejectInputRequest) UnmarshalJSON(b []byte) error {
+	type wire RejectInputRequest
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil || raw == nil {
+		return errors.New("invalid broker object")
+	}
+	if _, ok := raw["thread_id"]; !ok {
+		return errors.New("missing broker field")
+	}
+	if x, ok := raw["thread_id"]; ok && bytes.Equal(bytes.TrimSpace(x), []byte("null")) {
+		return errors.New("null broker field")
+	}
+	if _, ok := raw["turn_id"]; !ok {
+		return errors.New("missing broker field")
+	}
+	if x, ok := raw["turn_id"]; ok && bytes.Equal(bytes.TrimSpace(x), []byte("null")) {
+		return errors.New("null broker field")
+	}
+	var w wire
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&w); err != nil {
+		return errors.New("invalid broker object")
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return errors.New("invalid broker object")
+	}
+	x := RejectInputRequest(w)
+	if err := x.Validate(); err != nil {
+		return err
+	}
+	*v = x
+	return nil
+}
+
 type GenerateStatus string
 
 const (
@@ -309,7 +364,7 @@ func (v *GenerateResult) UnmarshalJSON(b []byte) error {
 }
 
 const ToolName = "generate_image"
-const ToolDescription = "易界内置图片生成 / Seedream image generation. For conversations with no selected expert, generate one image explicitly requested by the user, optionally using their single current-turn reference. A selected expert never falls back to this tool, including unavailable, failed, unsupported or unknown outcomes. Do not generate for image analysis. A blocked/unknown result does not authorize retry or a different provider. Images use the desktop Artifact viewer; staged is not yet committed. Discover this tool through native tool search; do not use an image CLI or ask for provider keys."
+const ToolDescription = "易界内置图片生成 / Seedream image generation. Use yijie_media.generate_image once for an explicitly requested image when no expert is selected. Discover it through native tool search if needed. Send exactly prompt (nonblank string, at most 1500 Unicode characters) and use_current_reference (boolean). When the user supplies a complete brief within the limit, pass it in its original language without expanding or translating it. Preserve literal labels, composition and exclusions. Condense longer briefs before the first call. If the required details cannot fit, ask the user to shorten the brief. Use false for text alone, true only for the user's single current-turn reference image. Never generate for image analysis or switch from a selected expert. On rejection, failure or unknown outcome, report the reason and end the image task. Never try parameter variants, local commands, scripts, fonts, workctl, another provider or provider keys as a fallback. For staged success use get_artifact_status to confirm desktop delivery."
 const PrivatePath = "/internal/media-generation/v1/generate-image"
 const ToolApprovalMode = "approve"
 const BindingWaitMilliseconds = 5000
@@ -318,3 +373,6 @@ const ToolTimeoutSeconds = 150
 type ExpertImageRoute struct{ Route, ExpertID, Version, RoleSHA256, Service, Proxy, Method string }
 
 var ExpertImageRoutes = [...]ExpertImageRoute{{"linkfox-mannequin-v1", "linkfox-expert-aigc-imagegen-mannequin-to-model", "0.1.0", "042a9acb59429f68adccd0a925fa9d83ea8ba1890b2a1b3f23ecd9049703b80c", "linkfox", "proxy_call", "aigc/imageGenAsync"}}
+
+const RejectInputPath = "/internal/media-generation/v1/reject-input"
+const PromptMaxCharacters = 1500

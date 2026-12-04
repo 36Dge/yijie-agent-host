@@ -40,25 +40,9 @@ func (s *Service) GenerateImage(ctx context.Context, req media.GenerateRequest) 
 	if ctx.Err() != nil {
 		return imageResult(media.GenerateCodeCancelled)
 	}
-	record, err := s.store.GetByThread(req.ThreadId)
-	if err != nil || record.Purpose == purposeDraft || record.CleanupOperationID != "" {
-		return imageResult(media.GenerateCodeCancelled)
-	}
-	// The persisted expert selection is authoritative even if a stale tool
-	// definition remains in native conversation history.
-	binding, bindingErr := s.store.expertBinding(record.AgentSessionID)
-	if bindingErr != nil && !errors.Is(bindingErr, ErrNotFound) {
-		return imageResult(media.GenerateCodeServiceUnavailable)
-	}
-	if binding.Expert != nil || binding.PendingOperation != "" {
-		return imageResult(media.GenerateCodeExpertRequired)
-	}
-	if code := s.awaitImageTurnBinding(ctx, record.AgentSessionID, req.ThreadId, req.TurnId); code != "" {
+	record, code := s.boundBuiltinImageRecord(ctx, req.ThreadId, req.TurnId)
+	if code != "" {
 		return imageResult(code)
-	}
-	record, err = s.store.GetByThread(req.ThreadId)
-	if err != nil || record.ActiveTurnID != req.TurnId || record.CleanupOperationID != "" {
-		return imageResult(media.GenerateCodeCancelled)
 	}
 	encoded, _ := json.Marshal(req.Input)
 	digest := fmt.Sprintf("%x", sha256.Sum256(encoded))
@@ -72,6 +56,12 @@ func (s *Service) GenerateImage(ctx context.Context, req media.GenerateRequest) 
 		s.imageMu.Unlock()
 		return imageResult(media.GenerateCodeExpertRequired)
 	}
+	stop := turn.failureStop
+	if stop != nil && !turn.called {
+		s.imageMu.Unlock()
+		_ = stop.wait(ctx)
+		return imageResult(media.GenerateCodeInputUnsupported)
+	}
 	if turn.called {
 		result := imageResult(media.GenerateCodeStatePending)
 		result.NextAction = media.NextActionReportFailure
@@ -81,10 +71,15 @@ func (s *Service) GenerateImage(ctx context.Context, req media.GenerateRequest) 
 			result = *turn.result
 		}
 		s.imageMu.Unlock()
+		if stop != nil {
+			_ = stop.wait(ctx)
+		}
 		return s.refreshImageReceipt(record.AgentSessionID, result)
 	}
 	if len(turn.references) > 1 || (req.Input.UseCurrentReference && (len(turn.references) != 1 || (turn.references[0].mediaType != "image/png" && turn.references[0].mediaType != "image/jpeg"))) {
+		stop := s.stopImageOnFailureLocked(req.ThreadId, turn)
 		s.imageMu.Unlock()
+		_ = stop.wait(ctx)
 		return imageResult(media.GenerateCodeInputUnsupported)
 	}
 	request := imagegen.Request{Prompt: req.Input.Prompt, Mode: imagegen.ModeTextToImage}
@@ -97,17 +92,127 @@ func (s *Service) GenerateImage(ctx context.Context, req media.GenerateRequest) 
 	s.imageMu.Unlock()
 
 	result := s.executeBuiltinImage(ctx, turnContext, record, req.TurnId, request, turn)
-	return s.completeImageCall(req.ThreadId, turn, result)
+	return s.completeImageCall(ctx, req.ThreadId, turn, result)
 }
 
-func (s *Service) completeImageCall(threadID string, turn *imageTurn, result media.GenerateResult) media.GenerateResult {
+func (s *Service) boundBuiltinImageRecord(ctx context.Context, threadID, turnID string) (Record, media.GenerateCode) {
+	record, err := s.store.GetByThread(threadID)
+	if err != nil || record.Purpose == purposeDraft || record.CleanupOperationID != "" {
+		return Record{}, media.GenerateCodeCancelled
+	}
+	// A stale builtin definition in history must respect the stored selection.
+	binding, err := s.store.expertBinding(record.AgentSessionID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Record{}, media.GenerateCodeServiceUnavailable
+	}
+	if binding.Expert != nil || binding.PendingOperation != "" {
+		return Record{}, media.GenerateCodeExpertRequired
+	}
+	if code := s.awaitImageTurnBinding(ctx, record.AgentSessionID, threadID, turnID); code != "" {
+		return Record{}, code
+	}
+	record, err = s.store.GetByThread(threadID)
+	if err != nil || record.ActiveTurnID != turnID || record.CleanupOperationID != "" {
+		return Record{}, media.GenerateCodeCancelled
+	}
+	return record, ""
+}
+
+// RejectImageInput is called by the authenticated MCP gateway before it returns
+// an input rejection to the model. Reserve the stop under the same lock as a
+// paid dispatch, then wait for the native turn interrupt outside that lock.
+func (s *Service) RejectImageInput(ctx context.Context, req media.RejectInputRequest) error {
+	if !validUUID(req.ThreadId) || !validUUID(req.TurnId) {
+		return ErrInvalidArgument
+	}
+	if s.imageGenerator == nil || s.artifacts == nil {
+		return ErrSessionNotUsable
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	record, code := s.boundBuiltinImageRecord(ctx, req.ThreadId, req.TurnId)
+	switch code {
+	case media.GenerateCodeExpertRequired, media.GenerateCodeCancelled:
+		return nil
+	case "":
+	default:
+		return ErrSessionNotUsable
+	}
+	s.imageMu.Lock()
+	turn := s.imageTurns[req.ThreadId]
+	if turn == nil || turn.sessionID != record.AgentSessionID || turn.turnID != req.TurnId || turn.route != "builtin" || turn.stopped {
+		s.imageMu.Unlock()
+		return nil
+	}
+	stop := turn.failureStop
+	if !turn.called {
+		stop = s.stopImageOnFailureLocked(req.ThreadId, turn)
+	}
+	s.imageMu.Unlock()
+	if stop == nil { // A valid call already owns the provider attempt.
+		return nil
+	}
+	return stop.wait(ctx)
+}
+
+// A second call shares the outcome of the original interrupt, including an
+// unconfirmed native stop. No caller can reopen image admission for this turn.
+type imageFailureStop struct {
+	done chan struct{}
+	err  error
+}
+
+func (stop *imageFailureStop) wait(ctx context.Context) error {
+	select {
+	case <-stop.done:
+		return stop.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Reserve the failure atomically with input validation or receipt publication.
+// The native interrupt waits for the terminal notification, which also uses
+// imageMu. Run it independently of that lock and of the cancelled MCP request.
+func (s *Service) stopImageOnFailureLocked(threadID string, turn *imageTurn) *imageFailureStop {
+	if turn.failureStop != nil {
+		return turn.failureStop
+	}
+	stop := &imageFailureStop{done: make(chan struct{})}
+	turn.failureStop = stop
+	if turn.videoAdmitted {
+		close(stop.done)
+		return stop
+	}
+	turnID := turn.turnID
+	go func() {
+		defer close(stop.done)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		stop.err = s.runtime.InterruptTurn(ctx, threadID, turnID)
+		if stop.err != nil {
+			s.logger.Warn("native image turn stop unconfirmed")
+		}
+	}()
+	return stop
+}
+
+func (s *Service) completeImageCall(ctx context.Context, threadID string, turn *imageTurn, result media.GenerateResult) media.GenerateResult {
+	var stop *imageFailureStop
 	s.imageMu.Lock()
 	if s.imageTurns[threadID] == turn {
 		// executeBuiltinImage arbitrates cancellation against publication under
 		// imageMu. A later stop cannot rewrite an already delivered receipt.
 		turn.result = &result
+		if !turn.stopped && result.NextAction == media.NextActionReportFailure && result.Code != media.GenerateCodeCancelled {
+			stop = s.stopImageOnFailureLocked(threadID, turn)
+		}
 	}
 	s.imageMu.Unlock()
+	if stop != nil {
+		_ = stop.wait(ctx)
+	}
 	return s.refreshImageReceipt(turn.sessionID, result)
 }
 

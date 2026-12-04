@@ -96,10 +96,14 @@ func (s *Service) videoGate(ctx context.Context, thread, root string) (Record, *
 	if turn.route != "builtin" {
 		return record, nil, wire.VideoCodeExpertRequired
 	}
+	if turn.failureStop != nil && !turn.videoAdmitted {
+		return record, nil, wire.VideoCodeLocalCancelled
+	}
 	record, err = s.store.videoCurrent(record.AgentSessionID, thread, root)
 	if err != nil {
 		return record, nil, videoAdmissionCode(err)
 	}
+	turn.videoAdmitted = true
 	return record, turn, ""
 }
 func (s *Service) acquireVideoCall(session, id string, creating bool) bool {

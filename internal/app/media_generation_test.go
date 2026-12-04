@@ -12,12 +12,42 @@ import (
 
 type mediaRouteService struct {
 	SessionService
-	calls int
+	calls      int
+	rejections int
+}
+
+func (s *mediaRouteService) RejectImageInput(context.Context, media.RejectInputRequest) error {
+	s.rejections++
+	return nil
 }
 
 func (s *mediaRouteService) GenerateImage(_ context.Context, input media.GenerateRequest) media.GenerateResult {
 	s.calls++
 	return media.GenerateResult{Status: media.GenerateStatusBlocked, Code: media.GenerateCodeExpertRequired, Source: "builtin", NextAction: media.NextActionUseExpert}
+}
+
+func TestImageInputRejectionBridgeAcceptsOnlyAuthorizedTurnIdentity(t *testing.T) {
+	s := &mediaRouteService{}
+	h := &sessionHandler{service: s, apiToken: strings.Repeat("m", 64)}
+	handler := h.authorize(http.HandlerFunc(h.rejectImageInput))
+	const body = `{"thread_id":"17200000-0000-4000-8000-000000000001","turn_id":"17200000-0000-4000-8000-000000000002"}`
+	for _, tc := range []struct {
+		body, token string
+		status      int
+	}{
+		{body, "", http.StatusUnauthorized}, {`{}`, h.apiToken, http.StatusBadRequest}, {body, h.apiToken, http.StatusNoContent},
+	} {
+		req := httptest.NewRequest(http.MethodPost, media.RejectInputPath, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatalf("status=%d, want %d", w.Code, tc.status)
+		}
+	}
+	if s.rejections != 1 || s.calls != 0 {
+		t.Fatalf("notifications=%d generations=%d", s.rejections, s.calls)
+	}
 }
 
 func TestMediaGenerationBridgeUsesDedicatedAuthorityAndClosedInput(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 	"github.com/36Dge/yijie-agent-host/internal/codex"
 	agenthostcontract "github.com/36Dge/yijie-agent-host/internal/contracts"
 	builtinweb "github.com/36Dge/yijie-agent-host/internal/contracts/builtinweb"
+	media "github.com/36Dge/yijie-agent-host/internal/contracts/mediageneration"
 	"github.com/36Dge/yijie-agent-host/internal/marketbroker"
 	"github.com/36Dge/yijie-agent-host/internal/security"
 	"github.com/36Dge/yijie-agent-host/internal/session"
@@ -958,7 +959,8 @@ func NewHandler(config Config, runtime RuntimeStatusProvider, sessions SessionSe
 		}
 		if config.ImageGenerationEnabled && len(config.MediaBridgeToken) == 64 {
 			mediaHandler := &sessionHandler{service: sessions, apiToken: config.MediaBridgeToken}
-			mux.Handle("POST /internal/media-generation/v1/generate-image", mediaHandler.authorize(http.HandlerFunc(mediaHandler.generateImage)))
+			mux.Handle("POST "+media.PrivatePath, mediaHandler.authorize(http.HandlerFunc(mediaHandler.generateImage)))
+			mux.Handle("POST "+media.RejectInputPath, mediaHandler.authorize(http.HandlerFunc(mediaHandler.rejectImageInput)))
 			if config.Runtime.BuiltinVideoEnabled {
 				registerVideoGeneration(mux, mediaHandler)
 			}

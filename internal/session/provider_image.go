@@ -17,6 +17,8 @@ type imageReference struct {
 
 type imageTurn struct {
 	video            *videoDelivery
+	videoAdmitted    bool
+	failureStop      *imageFailureStop
 	route            string
 	sessionID        string
 	turnID           string

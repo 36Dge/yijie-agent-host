@@ -12,12 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	media "github.com/36Dge/yijie-agent-host/internal/contracts/mediageneration"
 )
 
 const (
 	ModeTextToImage   = "text_to_image"
 	ModeSubject       = "subject_reference"
-	maxPromptRunes    = 1500
+	maxPromptRunes    = media.PromptMaxCharacters
 	MaxImageBytes     = 20 << 20
 	maxReferenceBytes = 10_000_000
 	maxImageEdge      = 16_384

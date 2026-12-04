@@ -117,6 +117,61 @@ impl std::fmt::Debug for GenerateRequest {
         f.write_str("GenerateRequest([redacted])")
     }
 }
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "RejectInputRequestWire")]
+pub struct RejectInputRequest {
+    #[serde(rename = "thread_id")]
+    pub thread_id: String,
+    #[serde(rename = "turn_id")]
+    pub turn_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RejectInputRequestWire {
+    #[serde(rename = "thread_id")]
+    pub thread_id: String,
+    #[serde(rename = "turn_id")]
+    pub turn_id: String,
+}
+impl TryFrom<RejectInputRequestWire> for RejectInputRequest {
+    type Error = &'static str;
+    fn try_from(w: RejectInputRequestWire) -> Result<Self, Self::Error> {
+        let v = Self {
+            thread_id: w.thread_id,
+            turn_id: w.turn_id,
+        };
+        v.validate()?;
+        Ok(v)
+    }
+}
+impl RejectInputRequest {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        {
+            let value_thread_id = &self.thread_id;
+            if value_thread_id.chars().count() < 36 {
+                return Err("invalid broker text");
+            }
+            if value_thread_id.chars().count() > 36 {
+                return Err("invalid broker text");
+            }
+        }
+        {
+            let value_turn_id = &self.turn_id;
+            if value_turn_id.chars().count() < 36 {
+                return Err("invalid broker text");
+            }
+            if value_turn_id.chars().count() > 36 {
+                return Err("invalid broker text");
+            }
+        }
+        Ok(())
+    }
+}
+impl std::fmt::Debug for RejectInputRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RejectInputRequest([redacted])")
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GenerateStatus {
     #[serde(rename = "staged")]
@@ -248,7 +303,7 @@ impl std::fmt::Debug for GenerateResult {
 }
 
 pub const TOOL_NAME: &str = "generate_image";
-pub const TOOL_DESCRIPTION:&str="易界内置图片生成 / Seedream image generation. For conversations with no selected expert, generate one image explicitly requested by the user, optionally using their single current-turn reference. A selected expert never falls back to this tool, including unavailable, failed, unsupported or unknown outcomes. Do not generate for image analysis. A blocked/unknown result does not authorize retry or a different provider. Images use the desktop Artifact viewer; staged is not yet committed. Discover this tool through native tool search; do not use an image CLI or ask for provider keys.";
+pub const TOOL_DESCRIPTION:&str="易界内置图片生成 / Seedream image generation. Use yijie_media.generate_image once for an explicitly requested image when no expert is selected. Discover it through native tool search if needed. Send exactly prompt (nonblank string, at most 1500 Unicode characters) and use_current_reference (boolean). When the user supplies a complete brief within the limit, pass it in its original language without expanding or translating it. Preserve literal labels, composition and exclusions. Condense longer briefs before the first call. If the required details cannot fit, ask the user to shorten the brief. Use false for text alone, true only for the user's single current-turn reference image. Never generate for image analysis or switch from a selected expert. On rejection, failure or unknown outcome, report the reason and end the image task. Never try parameter variants, local commands, scripts, fonts, workctl, another provider or provider keys as a fallback. For staged success use get_artifact_status to confirm desktop delivery.";
 pub const PRIVATE_PATH: &str = "/internal/media-generation/v1/generate-image";
 pub const TOOL_TIMEOUT_SECONDS: u64 = 150;
 pub const IMAGE_EXPERT_SERVICES: &[(&str, &str, &str, &str)] = &[(
@@ -257,3 +312,5 @@ pub const IMAGE_EXPERT_SERVICES: &[(&str, &str, &str, &str)] = &[(
     "042a9acb59429f68adccd0a925fa9d83ea8ba1890b2a1b3f23ecd9049703b80c",
     "linkfox",
 )];
+pub const REJECT_INPUT_PATH: &str = "/internal/media-generation/v1/reject-input";
+pub const PROMPT_MAX_CHARACTERS: usize = 1500;

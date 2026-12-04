@@ -7,11 +7,11 @@
   "sources": [
     {
       "path": "jsonschema/media-generation/v1.schema.json",
-      "sha256": "3772664c7f8a6a757fd7794ca154ab8526fd825f3a5775e9f8be179a0e312a37"
+      "sha256": "04bc3bbd2c11523be81d3fcd5c703ca6cb3411144920592c541c983418e31171"
     },
     {
       "path": "scripts/generate-media-generation.mjs",
-      "sha256": "eb9cf91bf310dabe8f04e5b6bb9bece9347321439b0fa999bad96083399caad2"
+      "sha256": "70fd2a829600970f5f8f6b499181707f184bbb08017970b3f933308d512fcd36"
     },
     {
       "path": "scripts/market-broker-codegen.mjs",
@@ -21,15 +21,15 @@
   "generated": [
     {
       "path": "sdks/go/mediageneration/types.gen.go",
-      "sha256": "ffb99df551c6a69bed638aa529c638ae1112e79706748d628ca6026123406907"
+      "sha256": "7ebd8410d3169e00bfc841872e629a69eb9b0f3e34a256a7ee44d772adc4e5d2"
     },
     {
       "path": "sdks/rust/mediageneration/types.gen.rs",
-      "sha256": "380e46e5ebd4ec22c824e97a434a27fab452d6a3e9949274a02503ac140508ac"
+      "sha256": "d346f7966f9633e5d89dc9dd60820f947e5fe7c08d7850a19c709e3cebd5a59f"
     },
     {
       "path": "sdks/typescript/src/jsonschema/media-generation.gen.ts",
-      "sha256": "7d0524753e6262edd6b43b58914dfd5f8ee3d1335e226d49fba53ebfd0f6a3c7"
+      "sha256": "a9ffea46c325795db0d8d47028b9908fa921311371e22fcc5ee403926ba9c26d"
     }
   ]
 }
