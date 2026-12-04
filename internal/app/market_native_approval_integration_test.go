@@ -149,7 +149,7 @@ func TestMarketApprovalThroughProductRoutesAndRestart(t *testing.T) {
 		}
 		// Independent Host processes cannot share an in-memory approval store.
 		// On a failed shutdown, keep the isolated Home and stop before restarting.
-		for _, phase := range []string{"initial", "cold-restart"} {
+		for _, phase := range []string{"initial", "cold-restart", "account-modes"} {
 			command := exec.Command(executable, "-test.run=^TestMarketApprovalThroughProductRoutesAndRestart$", "-test.v")
 			command.Env = append(os.Environ(), childHome+"="+root, childStage+"="+phase)
 			output, err := command.CombinedOutput()
@@ -165,11 +165,20 @@ func TestMarketApprovalThroughProductRoutesAndRestart(t *testing.T) {
 		}
 		return
 	}
-	if (stage != "initial" && stage != "cold-restart") || !filepath.IsAbs(root) {
+	if (stage != "initial" && stage != "cold-restart" && stage != "account-modes") || !filepath.IsAbs(root) {
 		t.Fatal("invalid isolated Host stage")
+	}
+	personal := stage == "account-modes"
+	if personal {
+		root = filepath.Join(root, "account")
 	}
 	isolated := filepath.Join(root, ".local", "market-local-acceptance", "approval-modes")
 	hostHome, home, cwd := filepath.Join(isolated, "host-home"), filepath.Join(isolated, "codex-home"), filepath.Join(root, "workspace")
+	if personal {
+		home = filepath.Join(root, "application", "accounts", "owner", "tenant", "runtime")
+		t.Setenv("YIJIE_PERSONAL_HOME", filepath.Join(root, "operator", "environment"))
+		t.Setenv("YIJIE_MINIMAX_API_KEY_FILE", filepath.Join(root, "operator", "providers", "model"))
+	}
 	for _, path := range []string{hostHome, home, cwd} {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
@@ -188,6 +197,7 @@ func TestMarketApprovalThroughProductRoutesAndRestart(t *testing.T) {
 		binding.Reference.Revision++
 	}
 	cfg := codex.DefaultConfig()
+	cfg.PersonalAccount = personal
 	cfg.BinaryPath, cfg.ManifestPath, cfg.CodexHome = binary, manifest, home
 	cfg.StartupTimeout, cfg.RequestTimeout, cfg.ShutdownTimeout = 30*time.Second, 30*time.Second, 15*time.Second
 	cfg.ChatModelsEnabled, cfg.KimiK31Candidate, cfg.RuntimePermissionsEnabled = true, true, true
@@ -199,7 +209,7 @@ func TestMarketApprovalThroughProductRoutesAndRestart(t *testing.T) {
 	for _, name := range []string{"yijie-builtin", "yijie-user"} {
 		dir := filepath.Join(home, "ordinary-markets", name)
 		file := filepath.Join(dir, ".agents", "plugins", "marketplace.json")
-		if stage == "initial" {
+		if stage != "cold-restart" {
 			if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -372,6 +382,20 @@ func TestMarketApprovalThroughProductRoutesAndRestart(t *testing.T) {
 	}
 	const mini = wire.ProfileId("minimax-m3-high-v1")
 	const kimi = wire.ProfileId(codex.KimiK31ProfileID)
+	if personal {
+		first := run("FULL", mini, "full", "", broker.DecisionNativeFull, nil)
+		ask := run("CANCEL", mini, "ask", broker.DecisionCancel, broker.DecisionCancel, &first)
+		run("FULL", mini, "full", "", broker.DecisionNativeFull, &ask)
+		run("FULL", kimi, "full", "", broker.DecisionNativeFull, nil)
+		run("GUARDIAN_ALLOW", mini, "auto", "", broker.DecisionNativeAuto, nil)
+		if len(rules(nil)) != 0 {
+			t.Fatal("per-turn full access created a remembered tool rule")
+		}
+		run("ALWAYS", mini, "ask", broker.DecisionApproveAlways, broker.DecisionApproveAlways, nil)
+		run("FULL", mini, "full", "", broker.DecisionNativeFull, nil)
+		run("ALWAYS", mini, "ask", "", broker.DecisionNativeAlways, nil)
+		return
+	}
 	if stage == "initial" {
 		run("NATIVE_READ", kimi, "ask", "", broker.DecisionNativeRuntime, nil)
 		first := run("ONCE", kimi, "ask", broker.DecisionApproveOnce, broker.DecisionApproveOnce, nil)
@@ -404,7 +428,10 @@ func TestMarketApprovalThroughProductRoutesAndRestart(t *testing.T) {
 	run("AFTER_REVOKE", mini, "ask", broker.DecisionCancel, broker.DecisionCancel, nil)
 	run("FULL", mini, "full", "", broker.DecisionNativeFull, nil)
 	run("GUARDIAN_ALLOW", mini, "auto", "", broker.DecisionNativeAuto, nil)
-	run("GUARDIAN_DENY", kimi, "auto", "", broker.DecisionNativeAutoReject, nil)
+	denied := run("GUARDIAN_DENY", kimi, "auto", "", broker.DecisionNativeAutoReject, nil)
+	// The denial is final. A new, user-reviewed turn on the same native thread
+	// must be accepted without dismissing or overriding the previous decision.
+	run("ONCE", kimi, "ask", broker.DecisionApproveOnce, broker.DecisionApproveOnce, &denied)
 
 	run("SAVE_FOR_REINSTALL", mini, "ask", broker.DecisionApproveAlways, broker.DecisionApproveAlways, nil)
 	if list := rules(nil); len(list) != 1 {

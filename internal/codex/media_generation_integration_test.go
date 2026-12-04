@@ -27,8 +27,16 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 		t.Skip("requires canonical built media adapter")
 	}
 	integrationArtifactPaths(t)
-	for _, profile := range []string{KimiK31ProfileID, "minimax-m3-high-v1"} {
-		t.Run(profile, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, profile string
+		personal      bool
+	}{
+		{KimiK31ProfileID, KimiK31ProfileID, false},
+		{"minimax-m3-high-v1", "minimax-m3-high-v1", false},
+		{"account-full-to-ask", KimiK31ProfileID, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := tc.profile
 			const artifactID = "17200000-0000-4000-8000-000000000001"
 			var calls, statusCalls atomic.Int64
 			var mu sync.Mutex
@@ -90,7 +98,7 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 			h := newNativeToolsHarnessWithSetup(t, func(h *nativeToolsHarness, body map[string]any, n int64) map[string]any {
 				step := sequence.Add(1)
 				input, _ := json.Marshal(body["input"])
-				if strings.Contains(string(input), filepath.Join(h.home, "skills", ".system", "imagegen", "SKILL.md")) {
+				if strings.Contains(string(input), filepath.Join(h.manager.config.CodexHome, "skills", ".system", "imagegen", "SKILL.md")) {
 					t.Error("retired imagegen skill remained in model instructions")
 				}
 				declaration, _ := json.Marshal(body["tools"])
@@ -110,17 +118,18 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 					return feat164AuxText("当前已选专家；不可用时保留选择，不改用内置生图。")
 				}
 				if profile == KimiK31ProfileID && step == 1 {
-					return feat164AuxTool("", "tool_search", "media-search", map[string]any{"query": "yijie_media generate_image", "limit": 2})
+					lastCall = fmt.Sprintf("media-search-%d", n)
+					return feat164AuxTool("", "tool_search", lastCall, map[string]any{"query": "yijie_media generate_image", "limit": 2})
 				}
 				generateStep := int64(1)
 				if profile == KimiK31ProfileID {
 					generateStep = 2
 				}
 				if step == generateStep {
-					if profile == KimiK31ProfileID && !strings.Contains(nativeToolsOutput(body, "media-search"), "mcp__yijie_media__generate_image") {
+					if profile == KimiK31ProfileID && !strings.Contains(nativeToolsOutput(body, lastCall), "mcp__yijie_media__generate_image") {
 						t.Error("builtin discovery missing")
 					}
-					lastCall = "media-exec"
+					lastCall = fmt.Sprintf("media-exec-%d", n)
 					return feat164AuxTool("", "exec", lastCall, map[string]any{"input": `text(await tools.mcp__yijie_media__generate_image({prompt:"A blue ceramic cup",use_current_reference:false}));`})
 				}
 				output := nativeToolsOutput(body, lastCall)
@@ -128,7 +137,7 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 					if !strings.Contains(output, artifactID) || !strings.Contains(output, "staged") {
 						t.Error("media result did not continue the native turn", output)
 					}
-					lastCall = "artifact-status"
+					lastCall = fmt.Sprintf("artifact-status-%d", n)
 					// Native Code Mode discovers the status tool through its existing catalogue.
 					return feat164AuxTool("", "exec", lastCall, map[string]any{"input": fmt.Sprintf(`text(await tools.mcp__yijie_artifacts__get_artifact_status({artifact_id:%q}));`, artifactID)})
 				}
@@ -147,6 +156,9 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 				c.BuiltinMediaEnabled = true
 				c.InteractionToolsEnabled = true
 				c.ToolSearchEnabled = true
+				if tc.personal {
+					configureAccountFixture(t, c)
+				}
 			})
 			entries, err := h.manager.ListSkills(context.Background(), []string{h.cwd}, true)
 			if err != nil {
@@ -155,7 +167,7 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 			imageDisabled, otherSystemEnabled := false, false
 			for _, entry := range entries {
 				for _, skill := range entry.Skills {
-					if skill.Path == filepath.Join(h.home, "skills", ".system", "imagegen", "SKILL.md") {
+					if skill.Path == filepath.Join(h.manager.config.CodexHome, "skills", ".system", "imagegen", "SKILL.md") {
 						imageDisabled = skill.Scope == SkillScopeSystem && !skill.Enabled
 					}
 					if skill.Scope == SkillScopeSystem && skill.Name != "imagegen" && skill.Enabled {
@@ -171,6 +183,15 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			wantCalls := int64(1)
+			if tc.personal {
+				h.turnInMode(t, profile, thread.ID, "Generate one local sample with confirmed full access.", PermissionFull)
+				if calls.Load() != 1 || statusCalls.Load() != 1 || len(h.manager.ListRuntimeApprovals(thread.ID)) != 0 {
+					t.Fatal("account full access did not dispatch both local tools exactly once without a prompt")
+				}
+				wantCalls++
+				sequence.Store(0)
+			}
 			stopApprovals := approveLocalMediaFixture(t, h.manager, thread.ID, map[string]string{
 				"generate_image":      `{"prompt":"A blue ceramic cup","use_current_reference":false}`,
 				"get_artifact_status": fmt.Sprintf(`{"artifact_id":%q}`, artifactID),
@@ -180,8 +201,19 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 			mu.Lock()
 			received := metadata
 			mu.Unlock()
-			if calls.Load() != 1 || statusCalls.Load() != 1 || received.ThreadId != thread.ID || received.TurnId != turn {
+			if calls.Load() != wantCalls || statusCalls.Load() != wantCalls || received.ThreadId != thread.ID || received.TurnId != turn {
 				t.Fatalf("native metadata/dispatch mismatch calls=%d status=%d metadata=%+v", calls.Load(), statusCalls.Load(), received)
+			}
+			if tc.personal {
+				asked := false
+				for _, approval := range h.manager.ListRuntimeApprovals(thread.ID) {
+					if approval.Reason == `Allow the yijie_media MCP server to run tool "generate_image"?` && approval.Status == "approved" {
+						asked = true
+					}
+				}
+				if !asked {
+					t.Fatal("switching the loaded account thread back to ask did not request image approval")
+				}
 			}
 			history, err := h.manager.ReadThread(context.Background(), thread.ID)
 			if err != nil || !strings.Contains(string(history), "mcpToolCall") || !strings.Contains(string(history), "yijie_media") {
@@ -198,7 +230,7 @@ func TestMediaMCPFixedRuntimeDiscoveryCallAndExpertSelection(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.turn(t, profile, thread.ID, "Keep the selected expert; check only tool availability.")
-			if calls.Load() != 1 {
+			if calls.Load() != wantCalls {
 				t.Fatal("selected expert used builtin")
 			}
 		})

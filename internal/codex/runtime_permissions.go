@@ -3,6 +3,7 @@ package codex
 // This is a callback adapter. Codex owns sandbox enforcement and risk review.
 // Raw Runtime payloads never leave this process or become persistent records.
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -129,6 +130,7 @@ type runtimeApprovalCallback struct {
 	threadID, turnID, requestKey, decision string
 	permissions                            json.RawMessage
 	guardian                               json.RawMessage
+	guardianReviewID                       string
 	resolve                                chan string
 	written                                chan struct{}
 	writtenOnce                            sync.Once
@@ -149,6 +151,10 @@ func (m *Manager) ListRuntimeApprovals(threadID string) []RuntimeApproval {
 	views := make([]RuntimeApproval, 0)
 	for _, entry := range m.permissionCallbacks.entries {
 		if entry.threadID == threadID || entry.ownerThreadID == threadID {
+			// Dismissing an optional denial removes it from the native recent list.
+			if entry.guardianReviewID != "" && entry.decision == "reject" {
+				continue
+			}
 			views = append(views, entry.view)
 		}
 	}
@@ -159,10 +165,32 @@ func (m *Manager) addRuntimeApproval(entry *runtimeApprovalCallback) error {
 	c := &m.permissionCallbacks
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if entry.guardianReviewID != "" {
+		// Mirror RecentAutoReviewDenials for each native thread, including children.
+		const maxRecentDenials = 10
+		oldest, count := -1, 0
+		for i, old := range c.entries {
+			if old.threadID != entry.threadID || old.guardianReviewID == "" {
+				continue
+			}
+			if old.guardianReviewID == entry.guardianReviewID {
+				return nil
+			}
+			if old.guardian != nil && old.decision == "" {
+				if count == 0 {
+					oldest = i
+				}
+				count++
+			}
+		}
+		if count >= maxRecentDenials {
+			c.entries = slices.Delete(c.entries, oldest, oldest+1)
+		}
+	}
 	if len(c.entries) >= 128 {
 		for i, old := range c.entries {
-			if old.view.Status != "pending" {
-				c.entries = append(c.entries[:i], c.entries[i+1:]...)
+			if old.view.Status != "pending" && !(old.guardian != nil && old.decision != "") {
+				c.entries = slices.Delete(c.entries, i, i+1)
 				break
 			}
 		}
@@ -209,7 +237,12 @@ func (m *Manager) DecideRuntimeApproval(ctx context.Context, threadID, id, decis
 			return RuntimeApproval{}, errors.New("approval decision conflict")
 		}
 	} else {
-		if entry.view.Status != "pending" || (entry.guardian == nil && c.activeTurns[entry.threadID] != entry.turnID) {
+		if entry.guardian != nil {
+			if entry.view.Status != "rejected" || (decision != "approve_once" && decision != "reject") {
+				c.mu.Unlock()
+				return RuntimeApproval{}, errors.New("invalid guardian action")
+			}
+		} else if entry.view.Status != "pending" || c.activeTurns[entry.threadID] != entry.turnID {
 			c.mu.Unlock()
 			return RuntimeApproval{}, errors.New("runtime approval is unavailable")
 		}
@@ -232,11 +265,11 @@ func (m *Manager) DecideRuntimeApproval(ctx context.Context, threadID, id, decis
 			}
 		}
 		entry.decision = decision
-		if entry.guardian != nil {
+		if event := entry.guardian; event != nil {
 			c.mu.Unlock()
 			var err error
 			if decision == "approve_once" {
-				err = m.request(ctx, "thread/approveGuardianDeniedAction", map[string]any{"threadId": entry.threadID, "event": entry.guardian}, &struct{}{})
+				err = m.request(ctx, "thread/approveGuardianDeniedAction", map[string]any{"threadId": entry.threadID, "event": event}, &struct{}{})
 			}
 			m.finishRuntimeApproval(entry, err)
 			c.mu.Lock()
@@ -406,9 +439,16 @@ func coreGuardianValue(value any) any {
 	case map[string]any:
 		result := make(map[string]any, len(v))
 		for key, item := range v {
-			if key == "type" || key == "source" {
+			if key == "type" || key == "source" || key == "protocol" {
 				if s, ok := item.(string); ok {
 					item = snakeKey(s)
+				}
+			}
+			if key == "fileSystem" {
+				if fs, ok := item.(map[string]any); ok {
+					// v2 emits both legacy roots and canonical entries. Core
+					// accepts one representation and gives entries precedence.
+					item = guardianFileSystem(fs)
 				}
 			}
 			result[snakeKey(key)] = coreGuardianValue(item)
@@ -425,12 +465,32 @@ func coreGuardianValue(value any) any {
 	}
 }
 
+func guardianFileSystem(fs map[string]any) map[string]any {
+	entries, ok := fs["entries"].([]any)
+	if !ok {
+		entries = []any{}
+		for _, access := range []string{"read", "write"} {
+			paths, _ := fs[access].([]any)
+			for _, path := range paths {
+				entries = append(entries, map[string]any{"path": map[string]any{"type": "path", "path": path}, "access": access})
+			}
+		}
+	}
+	result := map[string]any{"entries": entries}
+	if depth := fs["globScanMaxDepth"]; depth != nil {
+		result["glob_scan_max_depth"] = depth
+	}
+	return result
+}
+
 func (m *Manager) handlePermissionNotification(method string, raw json.RawMessage) {
 	if !m.config.RuntimePermissionsEnabled {
 		return
 	}
 	var p map[string]any
-	if json.Unmarshal(raw, &p) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if decoder.Decode(&p) != nil {
 		return
 	}
 	threadID, _ := p["threadId"].(string)
@@ -512,13 +572,18 @@ func (m *Manager) handlePermissionNotification(method string, raw json.RawMessag
 		return
 	}
 	action, _ := p["action"].(map[string]any)
-	if threadID == "" || action == nil {
+	reviewID, _ := p["reviewId"].(string)
+	turnID, _ := p["turnId"].(string)
+	if threadID == "" || turnID == "" || reviewID == "" || action == nil {
 		return
 	}
-	turnID, _ := p["turnId"].(string)
 	event := map[string]any{"id": p["reviewId"], "turn_id": turnID, "target_item_id": p["targetItemId"], "started_at_ms": p["startedAtMs"], "completed_at_ms": p["completedAtMs"], "status": "denied", "risk_level": review["riskLevel"], "user_authorization": review["userAuthorization"], "rationale": review["rationale"], "decision_source": p["decisionSource"], "action": coreGuardianValue(action)}
 	reason, _ := review["rationale"].(string)
-	entry := &runtimeApprovalCallback{view: RuntimeApproval{ID: uuid.NewString(), Kind: "auto_review", Summary: fmt.Sprint(action["type"]), Scope: mustJSON(action), Reason: reason, Status: "pending"}, threadID: threadID, turnID: turnID, guardian: json.RawMessage(mustJSON(event)), written: make(chan struct{})}
+	entry := &runtimeApprovalCallback{
+		view:     RuntimeApproval{ID: uuid.NewString(), Kind: "auto_review", Summary: fmt.Sprint(action["type"]), Scope: mustJSON(action), Reason: reason, Status: "rejected"},
+		threadID: threadID, turnID: turnID, guardianReviewID: reviewID,
+		guardian: json.RawMessage(mustJSON(event)), written: make(chan struct{}),
+	}
 	if m.config.NativeToolsEnabled {
 		m.permissionCallbacks.mu.Lock()
 		root := m.permissionCallbacks.nativeRoots[threadID]

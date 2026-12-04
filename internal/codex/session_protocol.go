@@ -707,7 +707,7 @@ func (m *Manager) StartThread(ctx context.Context, cwd string) (ThreadInfo, erro
 		params.ApprovalPolicy, params.Sandbox, params.ApprovalsReviewer = *policy, *sandbox, reviewer
 	}
 	if m.config.RuntimePermissionsEnabled {
-		instructions := currentExecutionBaseInstructions(ctx)
+		instructions := currentExecutionBaseInstructions(ctx, params.Model)
 		params.BaseInstructions = &instructions
 		params.Config = m.permissionVerificationConfig()
 	}
@@ -821,14 +821,19 @@ func (m *Manager) resumeThread(ctx context.Context, threadID string) (ThreadInfo
 	if err != nil {
 		return ThreadInfo{}, err
 	}
-	if m.config.RuntimePermissionsEnabled {
-		baseInstructions := currentExecutionBaseInstructions(ctx)
-		params.BaseInstructions = &baseInstructions
-		params.Config = m.permissionVerificationConfig()
-	}
 	selected, err := m.modelForContext(ctx)
 	if err != nil {
 		return ThreadInfo{}, err
+	}
+	if m.config.RuntimePermissionsEnabled {
+		model := selected.Model
+		if m.config.ChatModelsEnabled && ModelProfileID(ctx) == "" {
+			// A legacy resume can retain a model without specifying its identity.
+			model = ""
+		}
+		baseInstructions := currentExecutionBaseInstructions(ctx, model)
+		params.BaseInstructions = &baseInstructions
+		params.Config = m.permissionVerificationConfig()
 	}
 	if ModelProfileID(ctx) != "" {
 		params.Model = selected.Model

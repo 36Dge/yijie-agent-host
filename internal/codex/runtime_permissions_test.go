@@ -3,8 +3,10 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -166,7 +168,7 @@ func TestRuntimeAutomaticReviewRemainsNative(t *testing.T) {
 	m := NewManager(config, nil)
 	m.handlePermissionNotification("item/autoApprovalReview/completed", json.RawMessage(`{"threadId":"task","turnId":"turn","reviewId":"review","startedAtMs":1,"completedAtMs":2,"decisionSource":"agent","review":{"status":"denied","riskLevel":"medium","userAuthorization":"low","rationale":"Ask the user"},"action":{"type":"command","source":"unifiedExec","command":"printf hello","cwd":"/workspace"}}`))
 	views := m.ListRuntimeApprovals("task")
-	if len(views) != 1 || views[0].Kind != "auto_review" || views[0].Status != "pending" {
+	if len(views) != 1 || views[0].Kind != "auto_review" || views[0].Status != "rejected" {
 		t.Fatal("native denial missing")
 	}
 	var event map[string]any
@@ -180,6 +182,48 @@ func TestRuntimeAutomaticReviewRemainsNative(t *testing.T) {
 	value, err := m.DecideRuntimeApproval(context.Background(), "task", views[0].ID, "reject")
 	if err != nil || value.Status != "rejected" {
 		t.Fatal("manual rejection must not create a model call")
+	}
+	if len(m.ListRuntimeApprovals("task")) != 0 {
+		t.Fatal("dismissed action remained eligible for takeover")
+	}
+}
+
+func TestRecentGuardianDenialsRespectNativeThreadAndCapacity(t *testing.T) {
+	m := NewManager(Config{RuntimePermissionsEnabled: true}, nil)
+	notify := func(thread string, id int) {
+		raw := fmt.Sprintf(`{"threadId":%q,"turnId":"turn","reviewId":"review-%d","review":{"status":"denied"},"action":{"type":"networkAccess","host":"localhost","protocol":"socks5Tcp","port":8080,"target":"localhost:8080"}}`, thread, id)
+		m.handlePermissionNotification("item/autoApprovalReview/completed", json.RawMessage(raw))
+	}
+	for n := 0; n < 14; n++ {
+		notify("first", n)
+	}
+	notify("second", 13)
+	views := m.ListRuntimeApprovals("first")
+	notify("first", 13)
+	again := m.ListRuntimeApprovals("first")
+	if len(views) != 10 || len(again) != 10 || again[9].ID != views[9].ID || len(m.ListRuntimeApprovals("second")) != 1 {
+		t.Fatal("native recent denials were not bounded and deduplicated per thread")
+	}
+	entry := m.permissionCallbacks.entries[0]
+	if entry.guardianReviewID != "review-4" || !strings.Contains(string(entry.guardian), `"protocol":"socks5_tcp"`) {
+		t.Fatal("denial list or native network protocol differed", string(entry.guardian))
+	}
+	for n := 0; n < 140; n++ {
+		notify(fmt.Sprintf("other-%d", n), n)
+	}
+	if err := m.addRuntimeApproval(&runtimeApprovalCallback{threadID: "first", view: RuntimeApproval{Kind: "command", Status: "pending"}}); err != nil {
+		t.Fatal("terminal denials exhausted capacity for a live callback", err)
+	}
+}
+
+func TestGuardianOverridePreservesNativeFileSystemEntries(t *testing.T) {
+	m := NewManager(Config{RuntimePermissionsEnabled: true}, nil)
+	raw := json.RawMessage(`{"threadId":"owned","turnId":"finished","reviewId":"review","startedAtMs":10987654321098765,"review":{"status":"denied"},"action":{"type":"requestPermissions","reason":"Read the local note","permissions":{"fileSystem":{"read":["/workspace/note"],"write":null,"globScanMaxDepth":2,"entries":[{"path":{"type":"path","path":"/workspace/note"},"access":"read"}]}}}}`)
+	m.handlePermissionNotification("item/autoApprovalReview/completed", raw)
+	body := string(m.permissionCallbacks.entries[0].guardian)
+	if !strings.Contains(body, `"file_system":{"entries":[{"access":"read","path":{"path":"/workspace/note","type":"path"}}],"glob_scan_max_depth":2}`) ||
+		!strings.Contains(body, `"started_at_ms":10987654321098765`) {
+		t.Fatal("core event did not preserve the exact native permission profile", body)
 	}
 }
 

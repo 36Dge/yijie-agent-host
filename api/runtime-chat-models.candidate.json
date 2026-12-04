@@ -6,7 +6,7 @@
   "authority": "yijie-codex canonical artifact/schema; optional search sources only, existing input-only methods unchanged",
   "runtime_source": {
     "repository": "https://github.com/36Dge/yijie-codex.git",
-    "base_commit": "5c64ed3f03808639faf7c11674e87636a94ab221"
+    "base_commit": "1ed029e442efec2b8a10540ba0700621f06a6bf9"
   },
   "upstream": {
     "commit": "5d1fbf26c43abc65a203928b2e31561cb039e06d",

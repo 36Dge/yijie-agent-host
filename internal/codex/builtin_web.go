@@ -189,6 +189,17 @@ func (m *Manager) handleBuiltinWebElicitation(ctx context.Context, request serve
 	if !m.config.BuiltinWebEnabled || !request.exactEnvelope || len(request.params) > wire.MaxResultBytes || p.TurnId == nil || *p.TurnId == "" {
 		return decline()
 	}
+	m.mu.Lock()
+	handler := m.builtinWeb.elicitation
+	ready := m.status.Ready && !m.shutdownRequested
+	m.mu.Unlock()
+	if !ready {
+		return decline()
+	}
+	if handler == nil {
+		// The daily client uses the same owned native callback as other MCP servers.
+		return serverRequestResult{}, false
+	}
 	form, err := p.AsMcpServerElicitationRequestParams0()
 	if err != nil || form.Mode != wire.Form || form.RequestedSchema.Type != "object" || form.RequestedSchema.Properties == nil || len(form.RequestedSchema.Properties) != 0 || (form.RequestedSchema.Required != nil && len(*form.RequestedSchema.Required) != 0) {
 		return decline()
@@ -199,16 +210,6 @@ func (m *Manager) handleBuiltinWebElicitation(ctx context.Context, request serve
 	}
 	if _, err = m.nativeApprovalOwner(ctx, p.ThreadId, *p.TurnId); err != nil {
 		return decline()
-	}
-	m.mu.Lock()
-	handler := m.builtinWeb.elicitation
-	ready := m.status.Ready && !m.shutdownRequested
-	m.mu.Unlock()
-	if !ready {
-		return decline()
-	}
-	if handler == nil {
-		return serverRequestResult{}, false
 	}
 	response := handler(ctx, append(json.RawMessage(nil), request.id...), p)
 	// S1 projects one request only. Persistent approval choices remain native

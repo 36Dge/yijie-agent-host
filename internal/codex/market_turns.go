@@ -79,11 +79,15 @@ func selectedConnectorInstructions(ids []string) string {
 
 // Native resume can retain older developer messages. The current base override
 // reaches each model request, including calls on a resumed or switched thread.
-func currentExecutionBaseInstructions(ctx context.Context) string {
+func currentExecutionBaseInstructions(ctx context.Context, model string) string {
+	instructions := executionBaseInstructions
 	if prepared := marketPreparedFrom(ctx); prepared != nil && prepared.selectedServiceIDs != nil {
-		return executionBaseInstructions + selectedConnectorInstructions(prepared.selectedServiceIDs)
+		instructions += selectedConnectorInstructions(prepared.selectedServiceIDs)
 	}
-	return executionBaseInstructions
+	if model == MiniMaxModel {
+		instructions += "\n\n" + miniMaxApprovalReceiptInstructions
+	}
+	return instructions
 }
 
 func connectorTurnMention(ids []string) string {

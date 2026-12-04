@@ -13,13 +13,18 @@ func TestNativeApprovalChoiceRoundTrip(t *testing.T) {
 		{"command session", RuntimeMethodCommandApproval, `"itemId":"item","command":"pwd","availableDecisions":["accept","acceptForSession","cancel"]`, "native_1", `{"decision":"acceptForSession"}`},
 		{"file session", "item/fileChange/requestApproval", `"itemId":"item","grantRoot":"/workspace"`, "native_1", `{"decision":"acceptForSession"}`},
 		{"permissions strict review", "item/permissions/requestApproval", `"itemId":"item","permissions":{"network":{"enabled":true}}`, "native_1", `{"permissions":{"network":{"enabled":true}},"scope":"turn","strictAutoReview":true}`},
-		{"MCP persistent option", "mcpServer/elicitation/request", `"serverName":"local-notes","mode":"form","message":"Check the local note","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","persist":["always"],"tool_title":"Local note"}`, "native_1", `{"_meta":{"persist":"always"},"action":"accept","content":{}}`},
+		{"MCP persistent option", "mcpServer/elicitation/request", `"serverName":"local-notes","mode":"form","message":"Check the local note","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","persist":["always"],"tool_title":"Local note"}`, "native_1", `{"_meta":{"persist":"always"},"action":"accept","content":null}`},
+		{"MCP tool cancellation", "mcpServer/elicitation/request", `"serverName":"local-notes","mode":"form","message":"Read the note","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call"}`, "native_1", `{"_meta":null,"action":"cancel","content":null}`},
+		{"MCP ordinary form scope order", "mcpServer/elicitation/request", `"serverName":"local-notes","mode":"form","message":"Read the note","requestedSchema":{"type":"object","properties":{}},"_meta":{"persist":["always",null,"session","session"]}`, "native_1", `{"_meta":{"persist":"session"},"action":"accept","content":null}`},
+		{"web ordinary form decline", "mcpServer/elicitation/request", `"serverName":"yijie_web","mode":"form","message":"Read the local reference","requestedSchema":{"type":"object","properties":{}},"_meta":{"persist":"session"}`, "native_2", `{"_meta":null,"action":"decline","content":null}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			c := DefaultConfig()
 			c.RuntimePermissionsEnabled = true
+			c.BuiltinWebEnabled = true
 			m := NewManager(c, nil)
+			m.status.Ready = true
 			m.handlePermissionNotification("turn/started", json.RawMessage(`{"threadId":"thread","turn":{"id":"turn"}}`))
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()

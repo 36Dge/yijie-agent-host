@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,6 +42,35 @@ func TestDailyPermissionModesUseTheSameApprovalPolicy(t *testing.T) {
 				t.Fatal("account resource exclusions missing")
 			}
 		}
+	}
+}
+
+func TestAccountFullUsesNativeApprovalForOrdinaryPromptTool(t *testing.T) {
+	server, calls := ordinarySearchMCP(t, true)
+	h := newNativeToolsHarness(t, func(_ *nativeToolsHarness, body map[string]any, step int64) map[string]any {
+		switch step {
+		case 1:
+			return feat164AuxTool("", "tool_search", "sample-search", map[string]any{"query": "ordinary sample lookup", "limit": 1})
+		case 2:
+			return feat164AuxTool("", "exec", "sample-call", map[string]any{"input": "text(await tools.mcp__ordinary__lookup_value({key: 'blue'}));"})
+		}
+		if step != 3 || !strings.Contains(nativeToolsOutput(body, "sample-call"), "blue = 42") {
+			t.Error("missing result from the ordinary MCP server")
+		}
+		return feat164AuxText("Local lookup complete.")
+	}, toolSearchConfig, func(c *Config) { configureAccountFixture(t, c) })
+	ordinary := map[string]any{
+		"url": server.URL, "enabled": true, "default_tools_approval_mode": "approve",
+		"tools": map[string]any{"lookup_value": map[string]any{"approval_mode": "prompt"}},
+	}
+	ctx := WithMarketPrepared(feat164AuxCtx(), &MarketPrepared{Config: map[string]any{"mcp_servers": map[string]any{"ordinary": ordinary}}})
+	thread, err := h.manager.StartThread(ctx, h.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.turnInMode(t, KimiK31ProfileID, thread.ID, "Read the ordinary local sample with full access.", PermissionFull)
+	if calls.Load() != 1 || len(h.manager.ListRuntimeApprovals(thread.ID)) != 0 {
+		t.Fatal("expected one local delivery without a user approval")
 	}
 }
 

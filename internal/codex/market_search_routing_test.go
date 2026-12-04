@@ -261,7 +261,7 @@ func TestSelectedConnectorRoutingAcrossTurns(t *testing.T) {
 		base, _ := body["instructions"].(string)
 		switch {
 		case step.services == nil:
-			if base != executionBaseInstructions {
+			if base != executionBaseInstructions+"\n\n"+miniMaxApprovalReceiptInstructions {
 				t.Error("ordinary conversation gained a selection")
 			}
 		case step.want == "":

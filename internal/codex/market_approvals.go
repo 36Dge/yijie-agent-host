@@ -246,6 +246,9 @@ func (m *Manager) handleMarketElicitation(ctx context.Context, request serverReq
 			} else if decision == "cancel" {
 				action = "cancel"
 			}
+			if native {
+				content = nil // Native message-only approvals carry the choice in action and _meta.
+			}
 			return serverRequestResult{respond: true, value: map[string]any{"action": action, "content": content, "_meta": responseMeta}, onResponseWritten: func(e error) { m.finishRuntimeApproval(entry, e) }}, true
 		}
 	}

@@ -9,6 +9,10 @@ import (
 // avoids duplicating them at thread/start and every native model switch.
 const executionBaseInstructions = "You are the local Yijie assistant. Follow the active developer instructions and the native permission policy. Current tool definitions take precedence over capability descriptions in earlier turns."
 
+// Interpret the native receipt in the context of the user's current request.
+// Keep provider-specific guidance in the current model instructions on resume.
+const miniMaxApprovalReceiptInstructions = `When the current user tells you to end the turn if approval is not granted (for example, “若未获准就结束本轮”), a native approval rejection completes that request. Your very next response must be the final answer, with zero further tool calls in this turn. This includes read-only checks such as ls, stat, checking an output file, or querying status. A pre-execution rejection already establishes that the denied attempt did not run. Report that fact directly and leave unobserved output state unknown. The receipt's suggestion of a safer alternative applies only when the user still wants you to continue. In a new user turn, follow the new request under its current permissions.`
+
 // Developer history persists across model switches. Keep this rule independent
 // of the current provider or selection; native tools/config declare capabilities.
 const retrievalCapabilityInstructions = " Retrieval capabilities are defined by the current tools and supplied evidence. Provider-hosted search, when supplied, runs within the model request; it does not imply callable query, open-page or find-in-page tools. Use only exposed operations according to their descriptions. Updating a plan or printing an intention does not retrieve evidence. If no applicable retrieval operation is available, state the limitation and finish with supported results."

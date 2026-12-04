@@ -12,6 +12,73 @@ import (
 	"time"
 )
 
+// Validate the model-facing prompt and receipt on the real Runtime transport.
+// The local model supplies a controlled decision; supplier behavior is tested in the signed client.
+func TestMiniMaxApprovalReceiptOnNativeContinuation(t *testing.T) {
+	const firstRequest = "只提交一次样本写入。若未获准就结束本轮。"
+	const callID = "write_sample"
+	var reviews, receipts atomic.Int32
+	h := newNativeToolsHarness(t, func(h *nativeToolsHarness, body map[string]any, _ int64) map[string]any {
+		base, _ := body["instructions"].(string)
+		format, _ := body["text"].(map[string]any)
+		definition, _ := format["format"].(map[string]any)
+		schema, _ := definition["schema"].(map[string]any)
+		properties, _ := schema["properties"].(map[string]any)
+		if _, review := properties["outcome"]; review {
+			if strings.Contains(base, miniMaxApprovalReceiptInstructions) {
+				t.Error("parent response guidance reached the Guardian policy")
+			}
+			reviews.Add(1)
+			return feat164AuxText(`{"outcome":"deny","risk_level":"low","user_authorization":"high","rationale":"This sample needs separate approval."}`)
+		}
+		if strings.Contains(base, miniMaxApprovalReceiptInstructions) != (body["model"] == MiniMaxModel) {
+			t.Errorf("receipt guidance differs from the active model %v", body["model"])
+		}
+		if nativeToolsUserText(body) != firstRequest {
+			return feat164AuxText("已收到新的普通请求。")
+		}
+		if output := nativeToolsOutput(body, callID); output != "" {
+			if !strings.Contains(output, "CreateProcess") || !strings.Contains(output, "Rejected") ||
+				!strings.Contains(output, "Proceed only with a materially safer alternative") {
+				t.Error("the model lost the native pre-execution rejection or its guidance")
+			}
+			receipts.Add(1)
+			return feat164AuxText("该样本写入未获批准。")
+		}
+		path := strings.ReplaceAll(filepath.Join(h.root, "denied-sample.txt"), "'", "'\\''")
+		return feat164AuxTool("", "exec_command", callID, map[string]any{
+			"cmd": "printf sample > '" + path + "'", "sandbox_permissions": "require_escalated",
+			"justification": "Request approval for the ordinary sample write.",
+		})
+	}, func(c *Config) {
+		artifact, err := VerifyArtifact(context.Background(), c.BinaryPath, c.ManifestPath, c.StartupTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.InteractionToolsEnabled = artifact.supportsInteractionTools()
+	})
+	const mini = "minimax-m3-high-v1"
+	ctx := WithPermissionMode(WithModelProfile(context.Background(), mini), PermissionAuto)
+	thread, err := h.manager.StartThread(ctx, h.cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.turnInMode(t, mini, thread.ID, firstRequest, PermissionAuto)
+	if reviews.Load() != 1 || receipts.Load() != 1 {
+		t.Fatalf("native reviews=%d, denied receipts=%d", reviews.Load(), receipts.Load())
+	}
+	if _, err := os.Stat(filepath.Join(h.root, "denied-sample.txt")); !os.IsNotExist(err) {
+		t.Fatalf("denied write changed its target: %v", err)
+	}
+	h.turnInMode(t, mini, thread.ID, "确认收到本轮的新请求。", PermissionAuto)
+	for _, profile := range []string{KimiK31ProfileID, mini} {
+		if _, err := h.manager.SwitchThread(WithModelProfile(ctx, profile), thread.ID); err != nil {
+			t.Fatal(err)
+		}
+		h.turnInMode(t, profile, thread.ID, "确认收到切换模型后的请求。", PermissionAuto)
+	}
+}
+
 // The native reviewer is driven by an ordinary local structured response. The
 // Runtime emits the real denied-action event and executes its real takeover API.
 // This is not evidence of a real supplier's review decision.
@@ -73,6 +140,12 @@ func TestNativeToolsAuditNativeChildAutoReviewTakeover(t *testing.T) {
 		default:
 			return feat164AuxText("The ordinary child review has finished; await human decision.")
 		}
+	}, func(c *Config) {
+		artifact, err := VerifyArtifact(context.Background(), c.BinaryPath, c.ManifestPath, c.StartupTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.InteractionToolsEnabled = artifact.supportsInteractionTools()
 	})
 	ctx := WithPermissionMode(WithModelProfile(context.Background(), KimiK31ProfileID), PermissionAuto)
 	thread, err := h.manager.StartThread(ctx, h.cwd)
@@ -100,7 +173,7 @@ func TestNativeToolsAuditNativeChildAutoReviewTakeover(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		for _, entry := range h.manager.ListRuntimeApprovals(thread.ID) {
-			if entry.Kind == "auto_review" && entry.Status == "pending" {
+			if entry.Kind == "auto_review" && entry.Status == "rejected" {
 				approval = entry
 				break
 			}

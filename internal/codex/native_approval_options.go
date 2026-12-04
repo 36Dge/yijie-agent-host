@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -252,6 +253,9 @@ func (m *Manager) handleNativeMcpConfirmation(ctx context.Context, r serverReque
 	var title, kind string
 	_ = json.Unmarshal(p.Meta["tool_title"], &title)
 	_ = json.Unmarshal(p.Meta["codex_approval_kind"], &kind)
+	if kind == "tool_suggestion" {
+		return serverRequestResult{}, false
+	}
 	summary := p.Server
 	if title != "" {
 		summary += " · " + title
@@ -265,35 +269,33 @@ func (m *Manager) handleNativeMcpConfirmation(ctx context.Context, r serverReque
 		resolve: make(chan string, 1), written: make(chan struct{}), view: RuntimeApproval{ID: uuid.NewString(), Kind: "permissions", Summary: summary, Scope: body, Reason: p.Message, Status: "pending"}}
 	reply := func(action, persist string) map[string]any {
 		v := map[string]any{"action": action, "content": nil, "_meta": nil}
-		if action == "accept" {
-			v["content"] = map[string]any{}
-		}
 		if persist != "" {
 			v["_meta"] = map[string]string{"persist": persist}
 		}
 		return v
 	}
 	vals := []nativeOption{{label: "允许一次", status: "approved", legacy: "approve_once", response: reply("accept", "")}}
-	if kind == "mcp_tool_call" {
-		var scopes []string
-		var single string
-		if v := p.Meta["persist"]; len(v) > 0 {
-			if json.Unmarshal(v, &single) == nil {
-				scopes = []string{single}
-			} else {
-				_ = json.Unmarshal(v, &scopes)
-			}
+	var persist any
+	_ = json.Unmarshal(p.Meta["persist"], &persist)
+	offered := func(scope string) bool {
+		switch value := persist.(type) {
+		case string:
+			return value == scope
+		case []any:
+			return slices.ContainsFunc(value, func(v any) bool { s, _ := v.(string); return s == scope })
 		}
-		for _, scope := range scopes {
-			switch scope {
-			case "session":
-				vals = append(vals, nativeOption{label: "本会话允许此工具", status: "approved", response: reply("accept", scope)})
-			case "always":
-				vals = append(vals, nativeOption{label: "始终允许此工具", status: "approved", response: reply("accept", scope)})
-			}
-		}
+		return false
 	}
-	vals = append(vals, nativeOption{label: "拒绝", status: "rejected", legacy: "reject", response: reply("decline", "")}, nativeOption{label: "取消本次", status: "cancelled", legacy: "cancel", response: reply("cancel", "")})
+	if offered("session") {
+		vals = append(vals, nativeOption{label: "在本会话允许", status: "approved", response: reply("accept", "session")})
+	}
+	if offered("always") {
+		vals = append(vals, nativeOption{label: "始终允许", status: "approved", response: reply("accept", "always")})
+	}
+	if kind != "mcp_tool_call" {
+		vals = append(vals, nativeOption{label: "拒绝", status: "rejected", legacy: "reject", response: reply("decline", "")})
+	}
+	vals = append(vals, nativeOption{label: "取消本次", status: "cancelled", legacy: "cancel", response: reply("cancel", "")})
 	entry.setOptions(vals)
 	if m.addRuntimeApproval(entry) != nil {
 		return marketNativeReply("decline", nil)

@@ -212,7 +212,12 @@ func nativeToolsDeclarations(t *testing.T, body map[string]any) {
 
 func (h *nativeToolsHarness) turn(t *testing.T, profile, thread, prompt string) string {
 	t.Helper()
-	ctx := WithPermissionMode(WithModelProfile(context.Background(), profile), PermissionAsk)
+	return h.turnInMode(t, profile, thread, prompt, PermissionAsk)
+}
+
+func (h *nativeToolsHarness) turnInMode(t *testing.T, profile, thread, prompt string, mode PermissionMode) string {
+	t.Helper()
+	ctx := WithPermissionMode(WithModelProfile(context.Background(), profile), mode)
 	input, _ := TextUserInput(prompt)
 	definition, _ := ModelProfile(profile)
 	turn, err := h.manager.StartTurnV2(ctx, thread, []UserInput{input}, definition.Effort)
