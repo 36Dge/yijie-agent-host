@@ -199,7 +199,8 @@ func forwardModel(rec *Recorder, client *http.Client, p providerRoute, route str
 		return
 	}
 	o := modelResponseObserver{provider: p.name, request: request, searches: map[string]bool{}}
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+	mediaType, _, _ := strings.Cut(res.Header.Get("Content-Type"), ";")
+	if !strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream") {
 		const observeLimit = 96 << 20
 		b, e := io.ReadAll(io.LimitReader(res.Body, observeLimit+1))
 		if e == nil && len(b) <= observeLimit {
@@ -220,6 +221,7 @@ func forwardModel(rec *Recorder, client *http.Client, p providerRoute, route str
 	oversized := false
 	for {
 		part, e := rd.ReadSlice('\n')
+		streamEnded := e != nil && e != bufio.ErrBufferFull
 		if !oversized {
 			if len(line)+len(part) > 16<<20 {
 				oversized = true
@@ -232,7 +234,7 @@ func forwardModel(rec *Recorder, client *http.Client, p providerRoute, route str
 		if e != bufio.ErrBufferFull {
 			if !oversized {
 				trimmed := bytes.TrimRight(line, "\r\n")
-				if len(trimmed) == 0 {
+				if len(trimmed) == 0 && !streamEnded {
 					if len(event) > 0 {
 						o.event(event)
 						o.recordSearches(rec, root, op)
@@ -251,27 +253,33 @@ func forwardModel(rec *Recorder, client *http.Client, p providerRoute, route str
 			line = nil
 			oversized = false
 		}
+		// Some streams omit the trailing blank line. Inspect their final frame
+		// if complete. A frame cut mid-JSON is itself part of the disconnect.
+		if streamEnded && (json.Valid(event) || bytes.Equal(bytes.TrimSpace(event), []byte("[DONE]"))) {
+			o.event(event)
+			o.recordSearches(rec, root, op)
+		}
 		if o.complete && !o.recorded && !o.invalid {
 			if err := rec.Confirm(root, op, Hash(p.name, o.id), o.lines); err == nil {
 				o.recorded = true
 			}
 		}
+		if streamEnded {
+			// A 200 Responses event stream can close before its first data event.
+			o.recordDisconnect(rec, root, op, e != io.EOF || res.StatusCode == http.StatusOK)
+		}
 		if len(part) > 0 {
 			if _, err := w.Write(part); err != nil {
+				if !streamEnded && (r.Context().Err() != nil || errors.Is(err, net.ErrClosed)) {
+					o.recordDisconnect(rec, root, op, true)
+				}
 				return
 			}
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
 		}
-		if e != nil && e != bufio.ErrBufferFull {
-			if e == io.EOF && len(event) > 0 {
-				o.event(event)
-				o.recordSearches(rec, root, op)
-				if o.complete && !o.recorded && !o.invalid {
-					_ = rec.Confirm(root, op, Hash(p.name, o.id), o.lines)
-				}
-			}
+		if streamEnded {
 			return
 		}
 	}
@@ -290,6 +298,14 @@ type modelResponseObserver struct {
 	id                          string
 	lines                       []wire.CreditLine
 	complete, recorded, invalid bool
+	sawResponse, sawEnd         bool
+}
+
+func (o *modelResponseObserver) recordDisconnect(rec *Recorder, root, op string, transportEvidence bool) {
+	if (o.sawResponse || transportEvidence) && !o.sawEnd && !o.invalid && !o.complete {
+		_ = rec.Record(wire.CreditEvent{Kind: wire.Waive, Turn: root, Operation: op,
+			Version: Version, Basis: strptr("model_stream_disconnected")})
+	}
 }
 
 func (o *modelResponseObserver) item(item modelOutput) {
@@ -309,6 +325,7 @@ func (o *modelResponseObserver) item(item modelOutput) {
 }
 func (o *modelResponseObserver) event(b []byte) {
 	if string(bytes.TrimSpace(b)) == "[DONE]" {
+		o.sawEnd = true
 		return
 	}
 	var ev struct {
@@ -319,6 +336,9 @@ func (o *modelResponseObserver) event(b []byte) {
 	if json.Unmarshal(b, &ev) != nil {
 		o.invalid = true
 		return
+	}
+	if strings.HasPrefix(ev.Type, "response.") {
+		o.sawResponse = true
 	}
 	switch ev.Type {
 	case "response.output_item.added":
@@ -331,7 +351,10 @@ func (o *modelResponseObserver) event(b []byte) {
 	case "response.output_item.done":
 		o.item(ev.Item)
 	case "response.completed", "response.incomplete", "response.failed":
+		o.sawEnd = true
 		o.response(ev.Response)
+	case "response.cancelled", "error":
+		o.sawEnd = true
 	}
 }
 func (o *modelResponseObserver) response(b []byte) {

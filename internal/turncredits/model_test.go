@@ -86,6 +86,94 @@ func TestMissingCacheBreakdownOnlySettlesWhenUnique(t *testing.T) {
 // An ordinary gateway-status fixture contains no dispatch or usage evidence.
 type gatewayResponseFixture struct{}
 
+type recordedModelResponse struct {
+	status int
+	body   string
+}
+
+func (r recordedModelResponse) RoundTrip(*http.Request) (*http.Response, error) {
+	contentType := "text/event-stream"
+	if r.status != http.StatusOK {
+		contentType = "text/plain"
+	}
+	return &http.Response{StatusCode: r.status, Header: http.Header{"Content-Type": {contentType}}, Body: io.NopCloser(strings.NewReader(r.body))}, nil
+}
+
+func TestPersonalObserverOnlyReportsAnInterruptedModelStream(t *testing.T) {
+	const created = "data: {\"type\":\"response.created\"}\n\n"
+	const receipt = `data: {"type":"response.completed","response":{"id":"receipt","model":"MiniMax-M3","output":[],"usage":{"input_tokens":0,"output_tokens":2}}}`
+	for _, tc := range []struct {
+		name   string
+		status int
+		stream string
+		want   wire.CreditEventKind
+	}{
+		{"observed stream ended before a terminal", 200, created, wire.Waive},
+		{"stream ended partway through an event", 200, created + "data: {\"type\":\"response.output_text.delta\",", wire.Waive},
+		{"accepted SSE closed before its first event", 200, "", wire.Waive},
+		{"receipt without trailing delimiter", 200, created + receipt, wire.Confirm},
+		{"malformed delimited event", 200, created + "data: broken\n\n", ""},
+		{"terminal without enough usage", 200, created + "data: {\"type\":\"response.completed\",\"response\":{}}", ""},
+		{"explicit provider error", 200, created + "data: {\"type\":\"error\"}\n\n", ""},
+		{"completion marker", 200, created + "data: [DONE]\n\n", ""},
+		{"gateway status without a stream", 502, "model unavailable", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &collectedPersonalFacts{events: map[uuid.UUID]map[string]bool{}}
+			rec, err := StartPersonal(t.TempDir(), "", sink, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rec.Close()
+			thread, turn, send := uuid.New(), uuid.New(), uuid.New()
+			if err := rec.BindPersonalTurn(context.Background(), send, thread, turn); err != nil {
+				t.Fatal(err)
+			}
+			root := Root(thread.String(), turn.String())
+			data, _ := json.Marshal(map[string]any{"model": "MiniMax-M3", "client_metadata": modelMeta{Thread: thread.String(), Turn: turn.String()}})
+			req := httptest.NewRequest(http.MethodPost, "/responses", bytes.NewReader(data))
+			out := httptest.NewRecorder()
+			forwardModel(rec, &http.Client{Transport: recordedModelResponse{tc.status, tc.stream}}, providerRoute{name: "minimax", base: "http://localhost"}, "/responses", out, req)
+			if out.Code != tc.status || out.Body.String() != tc.stream {
+				t.Fatal("forwarded stream changed")
+			}
+			if err := rec.Record(wire.CreditEvent{Kind: wire.Close, Turn: root}); err != nil {
+				t.Fatal(err)
+			}
+			rec.mu.Lock()
+			err = rec.flush()
+			rec.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink.Lock()
+			defer sink.Unlock()
+			var opened string
+			var resolved wire.CreditEventKind
+			for _, fact := range sink.facts {
+				if fact.Turn != root {
+					t.Fatal("wrong turn")
+				}
+				if fact.Kind == wire.Open && fact.Basis != nil && *fact.Basis == "model.minimax" {
+					opened = fact.Operation
+				}
+				if fact.Kind == wire.Waive && (fact.Operation != opened || fact.Basis == nil || *fact.Basis != "model_stream_disconnected") {
+					t.Fatal("wrong disconnect attribution")
+				}
+				if fact.Operation == opened && (fact.Kind == wire.Waive || fact.Kind == wire.Confirm) {
+					if resolved != "" {
+						t.Fatal("physical request resolved twice")
+					}
+					resolved = fact.Kind
+				}
+			}
+			if opened == "" || resolved != tc.want {
+				t.Fatalf("physical request resolution %q, want %q", resolved, tc.want)
+			}
+		})
+	}
+}
+
 func (gatewayResponseFixture) RoundTrip(req *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: http.StatusBadGateway, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("model unavailable")), Request: req}, nil
 }
