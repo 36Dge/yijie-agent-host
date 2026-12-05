@@ -18,7 +18,11 @@ parser.add_argument('--port', type=int, default=18083)
 parser.add_argument('--ledger', type=Path, required=True)
 parser.add_argument('--key-file', type=Path, required=True)
 parser.add_argument('--limit', type=int, required=True)
+parser.add_argument('--observe-terminal', action='store_true',
+                    help='Retain only bounded response terminal metadata during a skill audit.')
 args = parser.parse_args()
+if args.observe_terminal:
+    from responses_stream_observer import ConversationStreamSummary
 if not 0 < args.limit <= 45:
     raise SystemExit('The approved request limit must be between 1 and 45.')
 key = args.key_file.read_text().strip()
@@ -67,12 +71,19 @@ class Meter(http.server.BaseHTTPRequestHandler):
             return
         with lock:
             if len(ledger['requests']) >= args.limit:
+                previous = ledger.get('budget_denials', {}).get('count', 0)
+                ledger['budget_denials'] = {
+                    'count': previous + 1, 'http_status': 429, 'forwarded': False,
+                    'last_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                }
+                save()
                 self.send_error(429, 'Approved verification request limit reached')
                 return
             item = {'ordinal': len(ledger['requests']) + 1, 'admitted_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'status': 'forwarding', 'model': 'MiniMax-M3', 'structured_output': structured_output, 'upstream': 'https://api.minimaxi.com/v1/responses'}
             ledger['requests'].append(item)
             save()
         connection = http.client.HTTPSConnection('api.minimaxi.com', timeout=240)
+        observer = ConversationStreamSummary() if args.observe_terminal else None
         try:
             headers = {k: v for k, v in self.headers.items() if k.lower() not in ('host', 'connection', 'content-length', 'transfer-encoding')}
             headers['Content-Length'] = str(len(payload))
@@ -92,8 +103,14 @@ class Meter(http.server.BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk)
                 self.wfile.flush()
+                if observer is not None:
+                    observer.feed(chunk)
             with lock:
                 item['status'] = 'completed'
+                if observer is not None:
+                    item['sse_completed'] = observer.events.get('response.completed', 0)
+                    item['sse_failed'] = observer.events.get('response.failed', 0)
+                    item['terminal_observer_truncated'] = observer.truncated
                 save()
         except (OSError, http.client.HTTPException) as error:
             with lock:
@@ -106,7 +123,7 @@ class Meter(http.server.BaseHTTPRequestHandler):
             connection.close()
 
 server = http.server.ThreadingHTTPServer(('127.0.0.1', args.port), Meter)
-print(json.dumps({'ready': True, 'port': args.port, 'used': len(ledger['requests']), 'limit': args.limit}), flush=True)
+print(json.dumps({'ready': True, 'port': server.server_port, 'used': len(ledger['requests']), 'limit': args.limit}), flush=True)
 try:
     server.serve_forever()
 except KeyboardInterrupt:
