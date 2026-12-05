@@ -16,6 +16,12 @@ export YIJIE_CODEX_INTEGRATION_BINARY="$workspace_root/yijie-codex/$runtime_rela
 export YIJIE_CODEX_INTEGRATION_MANIFEST="$workspace_root/yijie-codex/$runtime_relative/runtime-manifest.json"
 export YIJIE_FEAT174_TEST_BUNDLE="$workspace_root/yijie-skills/dist/native-skill-marketplace"
 export YIJIE_FEAT174_LEGACY_BUNDLE="$workspace_root/yijie-skills/dist/skill-packages"
+if [[ "${1:-}" == "--account-resource-reads" ]]; then
+  cd "$task_root"
+  go test -race ./internal/skillmarket -count=1 -v \
+    -run '^TestFEAT174Account(InstalledSkillResourceReads|SkillPermissionsFollowLifecycle|LocalAndCompatibleSkillPackages|CompleteBundledResourceInventory|SkillModelCatalogueRequiresEnabledInstall)$'
+  exit
+fi
 export YIJIE_MARKET_BROKER_TEST_MANIFEST="$workspace_root/yijie-connectors/bin/market-worker/current.json"
 cd "$task_root"
 mkdir -p .local/native-skill-marketplace

@@ -4,7 +4,7 @@
   "mode": "local_worktree_candidate",
   "release": false,
   "runtime_source": {
-    "base_commit": "1ed029e442efec2b8a10540ba0700621f06a6bf9",
+    "base_commit": "e9d802542519c60d062cd217c26c01d1132a9028",
     "sources": {
       ".yijie/patches/0001-feat-126-filter-persistent-diagnostics.patch": "6b337a02caf064c6819fab5c7367a485004c85cce0d42acb06fa6d5003e599a0",
       ".yijie/patches/0002-feat-136-unified-exec-pre-emitter-command-lifecycle.patch": "43de168e1443f4b9ca60d7f61e3de2daf20e1cfea14d2e196d28ba417bf3e06d",
@@ -47,9 +47,10 @@
       ".yijie/patches/chat-models/0039-empty-assistant-replay.patch": "d687358c85495a996cbc5a49b5602ac4a93c1a27d7488ed83c1fd6c0d225139f",
       ".yijie/patches/chat-models/0040-account-mcp-tool-approval.patch": "68c10c9e06b926ed3ac4992b551dfbc4e1eeb428fa4e26418ab22740d1dfc551",
       ".yijie/patches/chat-models/0041-native-full-tool-approval.patch": "b8a9288ce29ff07018b50d08cb27c42046d7645dfb16fed1cf520f734629e054",
+      ".yijie/patches/chat-models/0042-account-skill-resource-reads.patch": "c36cf2262d169c70a2ae10b5f6013fbce3fbadc00e2581711d4395350979304f",
       "scripts/build-native-skill-marketplace.sh": "e88e6775a23e0bdd21166b3795b46eb650aa881f87c57b50c3e2b629f1d68612",
       "scripts/prepare-native-skill-marketplace.py": "ca4f889fc8a0be1e9326543bfb5e581b707827001fe7c875bf675a4526824f9e",
-      "scripts/write-native-skill-marketplace-runtime-manifest.py": "56605c2549c00564821e4fe37fa1a21a65ab9f2802b8010d8a672cbc1a543806",
+      "scripts/write-native-skill-marketplace-runtime-manifest.py": "3577f5afe3d67626698fa2a39a18e030994bed89b09aa05980bae44899492081",
       "scripts/prepare-answer-completion.py": "06ca45a8f0fcd5f66ea470cf0c813aee75dbf68a002862d650cedf1c8caa3de9"
     }
   },
@@ -61,19 +62,19 @@
   "runtime_artifact": {
     "binary": "codex",
     "reportedVersion": "codex-cli 0.144.6",
-    "sha256": "f278cf309aba68d60054c1111c269310460ea34e593aa2d65e27eb74b9a2f3cd",
-    "sizeBytes": 359472424,
+    "sha256": "e5380db14235765ed6d9c230baa15f2b3191993d25f5f05d1673d8391572da10",
+    "sizeBytes": 359535192,
     "target": "aarch64-apple-darwin",
     "version": "0.144.6"
   },
-  "runtime_manifest_sha256": "fc28a8eab901e2c190515921c762f3610969766e7aec2bd3d882062c25c79ecf",
+  "runtime_manifest_sha256": "0e5f10494c089f5973a80a12151e06367abb5d9cab7cf48a7e17392e5287044d",
   "runtime_schema": {
     "experimentalApi": false,
     "schemaFileCount": 276,
     "schemaTreeSha256": "11071661867e4c2e36efb31c5168f83242a03b495a3a735fd8a2a5d0d63c871b",
     "transport": "stdio"
   },
-  "runtime_relative_path": ".yijie/build/native-skill-marketplace-v1/fb93fd9c923a28351b4deb5c1297a0fc8bfac6560c2ea97238d573e7c43663da/aarch64-apple-darwin",
+  "runtime_relative_path": ".yijie/build/native-skill-marketplace-v1/2d5485f13da51854275b1c31a50f07ae3fe089a6fc7dfa2a072e00805966cca0/aarch64-apple-darwin",
   "patches": [
     {
       "path": ".yijie/patches/0001-feat-126-filter-persistent-diagnostics.patch",
@@ -238,8 +239,12 @@
     {
       "path": ".yijie/patches/chat-models/0041-native-full-tool-approval.patch",
       "sha256": "b8a9288ce29ff07018b50d08cb27c42046d7645dfb16fed1cf520f734629e054"
+    },
+    {
+      "path": ".yijie/patches/chat-models/0042-account-skill-resource-reads.patch",
+      "sha256": "c36cf2262d169c70a2ae10b5f6013fbce3fbadc00e2581711d4395350979304f"
     }
   ],
   "config_schema_sha256": "0e6e4d1882bd59630c27979f01575843a0ae932b7129de8ea4f1ea706b6f442a",
-  "generator_sha256": "d6c70742f5710fd21d16bda22068c59a048e1ff3c5e42faff32fb2bd036c5d07"
+  "generator_sha256": "6c43607656a6939a60fd114ac45c90527b8d1e5d3c08d5b7788a712a740f03e0"
 }

@@ -17,6 +17,11 @@ import (
 
 func ordinaryLegacy(t *testing.T, s *Service, r *codex.Manager, options Config, count int) (*legacy.Service, legacy.Config, []legacy.ManifestSkill) {
 	t.Helper()
+	return ordinaryLegacyAt(t, r, filepath.Join(options.HostHome, "legacy-skills"), count)
+}
+
+func ordinaryLegacyAt(t *testing.T, r *codex.Manager, managedRoot string, count int) (*legacy.Service, legacy.Config, []legacy.ManifestSkill) {
+	t.Helper()
 	bundle := os.Getenv("YIJIE_FEAT174_LEGACY_BUNDLE")
 	if bundle == "" {
 		t.Skip("requires the ordinary legacy source bundle")
@@ -33,7 +38,7 @@ func ordinaryLegacy(t *testing.T, s *Service, r *codex.Manager, options Config, 
 	if err = json.Unmarshal(raw, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	cfg := legacy.Config{BundleRoot: bundle, ManagedRoot: filepath.Join(options.HostHome, "legacy-skills"), Runtime: r}
+	cfg := legacy.Config{BundleRoot: bundle, ManagedRoot: managedRoot, Runtime: r}
 	old, err := legacy.NewService(cfg)
 	if err != nil {
 		t.Fatal(err)

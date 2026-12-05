@@ -31,6 +31,16 @@ var nativeTestConfigurations sync.Map
 
 func nativeService(t *testing.T, provider ...http.HandlerFunc) (*Service, *codex.Manager, Config) {
 	t.Helper()
+	return nativeServiceForProfile(t, false, provider...)
+}
+
+func nativeServiceForProfile(t *testing.T, personal bool, provider ...http.HandlerFunc) (*Service, *codex.Manager, Config) {
+	t.Helper()
+	return configuredNativeService(t, personal, nil, nil, provider...)
+}
+
+func configuredNativeService(t *testing.T, personal bool, configure func(*codex.Config), notify codex.NotificationHandler, provider ...http.HandlerFunc) (*Service, *codex.Manager, Config) {
+	t.Helper()
 	binary, manifest, bundle := os.Getenv("YIJIE_CODEX_INTEGRATION_BINARY"), os.Getenv("YIJIE_CODEX_INTEGRATION_MANIFEST"), os.Getenv("YIJIE_FEAT174_TEST_BUNDLE")
 	if binary == "" || manifest == "" || bundle == "" {
 		t.Skip("requires pinned Runtime and bundled native sources")
@@ -43,8 +53,17 @@ func nativeService(t *testing.T, provider ...http.HandlerFunc) (*Service, *codex
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"runtime", "host", "market/builtin", "market/user", "workspace"} {
-		if err = os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
+	accountRoot := root
+	market := "market"
+	if personal {
+		accountRoot = filepath.Join(root, "Application Support", "ai.yijie.feat178.desktop", "accounts", "owner", "tenant")
+		market = "skill-market"
+		operator := filepath.Join(root, "operator", "environment")
+		t.Setenv("YIJIE_PERSONAL_HOME", operator)
+		t.Setenv("YIJIE_MINIMAX_API_KEY_FILE", filepath.Join(operator, "providers", "model"))
+	}
+	for _, dir := range []string{"runtime", "host", market + "/builtin", market + "/user", "workspace"} {
+		if err = os.MkdirAll(filepath.Join(accountRoot, dir), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -60,7 +79,8 @@ func nativeService(t *testing.T, provider ...http.HandlerFunc) (*Service, *codex
 	cfg := codex.DefaultConfig()
 	cfg.BinaryPath = binary
 	cfg.ManifestPath = manifest
-	cfg.CodexHome = filepath.Join(root, "runtime")
+	cfg.CodexHome = filepath.Join(accountRoot, "runtime")
+	cfg.PersonalAccount = personal
 	cfg.StartupTimeout = 30 * time.Second
 	cfg.RequestTimeout = 30 * time.Second
 	cfg.MiniMax = codex.MiniMaxConfig{Enabled: true, APIKey: "ordinary-local-minimax"}
@@ -71,16 +91,24 @@ func nativeService(t *testing.T, provider ...http.HandlerFunc) (*Service, *codex
 	cfg.NativeToolsEnabled = true
 	cfg.InteractionToolsEnabled = true
 	cfg.NativeSkillMarketplaceEnabled = true
-	cfg.SkillMarketplaceRoots = []string{filepath.Join(root, "market/builtin"), filepath.Join(root, "market/user")}
+	cfg.SkillMarketplaceRoots = []string{filepath.Join(accountRoot, market, "builtin"), filepath.Join(accountRoot, market, "user")}
 	cfg.PermissionVerificationBaseURL = server.URL + "/v1"
+	if configure != nil {
+		configure(&cfg)
+	}
 	manager := codex.NewManager(cfg, nil)
+	if notify != nil {
+		if err := manager.SetNotificationHandler(notify); err != nil {
+			t.Fatal(err)
+		}
+	}
 	nativeTestConfigurations.Store(manager, cfg)
 	t.Cleanup(func() { nativeTestConfigurations.Delete(manager) })
 	raw, err := os.ReadFile(filepath.Join(bundle, "presentation.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	options := Config{BundleRoot: bundle, BundleSHA256: digest(raw), DataRoot: filepath.Join(root, "market"), HostHome: filepath.Join(root, "host"), Runtime: manager}
+	options := Config{BundleRoot: bundle, BundleSHA256: digest(raw), DataRoot: filepath.Join(accountRoot, market), HostHome: filepath.Join(accountRoot, "host"), Runtime: manager}
 	service, err := Open(options)
 	if err != nil {
 		t.Fatal(err)
