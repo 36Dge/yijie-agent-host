@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -118,6 +119,70 @@ func TestFEAT158ExpertResourcesUseManagedInstallWithoutGlobalProjection(t *testi
 	again, err := reopened.ResolveExpert(reference)
 	if err != nil || again != resolved {
 		t.Fatal("normal managed service reopen changed immutable expert resources")
+	}
+}
+
+func TestAccountExpertReferencesRequireTheAccountsInstalledVersion(t *testing.T) {
+	bundle, manifest := feat158ExpertBundle(t)
+	item := manifest.Skills[0]
+	ref := feat158ReferenceFor(t, item)
+	openAccount := func() *Service {
+		t.Helper()
+		service, err := NewService(Config{
+			BundleRoot: bundle, ManagedRoot: filepath.Join(t.TempDir(), "installed"),
+			ExpertCatalogDigest: manifest.revision, BundledExpertReferences: true,
+			Runtime: newTestRuntime(item.RuntimeName),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { service.Close() })
+		return service
+	}
+	account, other := openAccount(), openAccount()
+	if _, err := account.Install(context.Background(), installInput(manifest, uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := account.ResolveExpert(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(resolved.Index, account.managedRoot) || strings.Contains(resolved.Index, feat158Reference) {
+		t.Fatal("index contains a private account location or inlined knowledge")
+	}
+	checkExpertBundleMembers(t, bundle, item, resolved.Index)
+	if _, err := other.ResolveExpert(ref); ErrorCodeOf(err) != CodeCapabilityUnavailable {
+		t.Fatal("the bundled archive did not require the second account's own installation", err)
+	}
+}
+
+func checkExpertBundleMembers(t *testing.T, bundle string, item ManifestSkill, rawIndex string) {
+	t.Helper()
+	var index expertBundleIndex
+	if err := json.Unmarshal([]byte(rawIndex), &index); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(bundle, filepath.FromSlash(item.Archive.Path)))
+	if err != nil || index.Archive != want || index.ArchiveSHA256 != item.Archive.SHA256 ||
+		len(index.Files) != len(item.Expert.KnowledgeResources) {
+		t.Fatal("index must name the selected version's exact bundle archive and declared files", err)
+	}
+	source, err := zip.OpenReader(index.Archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	for i, entry := range index.Files {
+		declared := item.Expert.KnowledgeResources[i]
+		if entry.ID != string(declared.Id) || entry.Path != string(declared.Path) ||
+			entry.Title != declared.Title || entry.Version != string(declared.ContentVersion) || entry.Status != string(declared.ContentStatus) {
+			t.Fatalf("different reference indexed for %s", declared.Id)
+		}
+		body, err := fs.ReadFile(&source.Reader, entry.Path)
+		digest := sha256.Sum256(body)
+		if err != nil || int64(len(body)) != declared.Bytes || hex.EncodeToString(digest[:]) != string(declared.Sha256) {
+			t.Fatalf("model-readable bytes differ from the manifest for %s", entry.ID)
+		}
 	}
 }
 

@@ -498,6 +498,7 @@ func configuredSkillService(config app.Config, runtime skills.Runtime) (*skills.
 	value := skills.Config{BundleRoot: config.Skills.BundleRoot, ManagedRoot: config.Skills.InstallRoot, Runtime: runtime}
 	if config.ExpertsEnabled {
 		value.ExpertCatalogDigest = skills.ExpertCatalogDigestForProfile(config.Runtime.KimiK31Candidate)
+		value.BundledExpertReferences = config.Runtime.PersonalAccount
 	}
 	return skills.NewService(value)
 }

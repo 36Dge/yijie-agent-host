@@ -46,6 +46,7 @@ type Service struct {
 	opMu                         sync.Mutex
 	bundleRoot                   string
 	expertCatalogDigest          string
+	bundledExpertRefs            bool
 	managedRoot                  string
 	bundle                       *os.Root
 	managed                      *os.Root
@@ -130,6 +131,7 @@ func NewService(config Config) (*Service, error) {
 	service := &Service{
 		bundleRoot:          bundleRoot,
 		expertCatalogDigest: config.ExpertCatalogDigest,
+		bundledExpertRefs:   config.BundledExpertReferences,
 		managedRoot:         managedRoot,
 		bundle:              bundle,
 		managed:             managed,

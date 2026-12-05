@@ -1,5 +1,20 @@
 # FEAT-158 Host 本地候选适配记录
 
+## 账号版专家参考文件（2026-12-05）
+
+账号的运行时沙箱保护整个应用数据目录。Host 可以在安装目录核验角色和参考资料，但旧索引将同一目录的文件名交给了模型。这个索引由所有专家共用。
+
+账号版 Host 按已选专家的版本、启用状态、安装回执和知识清单核验文件，再核验签名应用所带 ZIP 的摘要。发给 Runtime 的短索引包含该 ZIP 和清单声明的成员名。模型用本轮已有的文件工具按名读取正文。实际账号安装仍是启用状态的权威，其他账号需要各自安装该版本。
+
+`contract-impact = semantic`。变更位于 Host 生成的私有 Runtime 指令。现有会话在准备下一轮时重新解析原专家版本。部署通过日常启动器构建新 Host 并正常重开客户端，现有签名资源包即可供新 Host 使用。回退到旧 Host 后，账号模型将再次拿到私有目录路径。
+
+本机签名包的 21 位专家共有 37 个版本。按每个版本解析索引、逐条读取 210 个 ZIP 成员，字节数与清单 SHA-256 全部匹配。易界账号客户端另用 MiniMax-M3 和 Kimi K3.1 Pro 各新建一个「漫剧编剧与分镜师」0.1.0 会话。两轮的本地工具均从索引指定的应用资源包读出以下结果，且运行时对账号应用数据目录的拒绝规则与修复前相同。
+
+| 文件 | 字节数 | 实读 SHA-256 |
+| --- | ---: | --- |
+| `references/index.md` | 510 | `862170fb9a771c9176f51b6000b100ccfd2d87ded71645e778fc50df2d0e2a66` |
+| `references/continuity.md` | 1884 | `37324bc372984745a463ad37338cdcf28a65e6b305baf7735308c5dcfde9170f` |
+
 当前 Git 交付（2026-10-13）：Contracts `experts/1@0.1.0` 完整提交 `e35ae9a0711014e4774a1347413e9a343ce7ab2c`，source-lock SHA-256 `a5056217e4d54310d451ba53c64504ef010e2c616108cf75b606b0de0e4d9033`；Skills 完整提交 `d7a850c9d5c5f8e52b8ab8f631800f671acc60dc`，内容仍为 0.1.3 / bundle 0.4.3。干净源码通过原 canonical 打包器重建，manifest SHA-256 `4fec45edbe0995d0fa809c11c1fb37189176c6e9fc7fa7e8cce6a31cf1eea201`、authority SHA-256 `122486fe96f51a35a47c747d7d89ab70375b057fa39a87bcb22a25dfcb0a7860`。39 项归档及所有 expert metadata 与 phase12 逐字节一致，仅目录来源由工作树改为实际 Git commit；旧安装与会话 ExpertRef 无变化。唯一编译 pin 同步该新 manifest。日常接入已由元仓 phase12 记录，本文其余按阶段保留的未执行说明均为历史。产品继续 local-development / release=false，公开源码授权不等于桌面发行或生产资格。
 
 **历史内容候选（2026-10-11 阶段 6 逻辑收口）**：唯一编译 pin 已更新至 `jd-ops-expert@0.1.3`，来源 `yijie-skills/dist/skills-experts-candidate-v013`，bundle `0.4.3`；manifest SHA-256 `46e3e5b9e101c252a4dcb0bc9d27c1da024ea6457be43e5be5736ccf047c6b58`，authority SHA-256 `351327f5b93b60323fbe7833454c6e53f96f0bacef7da500c9db9c24a6311b53`。所有当前候选入口消费同一已审内容权威；不存在 renderer/env 自选 hash 或第二套绕过 pin 的安装器。旧实际安装、旧数据库及其引用保留，未进行就地替换。下方阶段 1/2 与 0.1.1/0.1.2 版本、摘要、待办和运行状态是历史记录；本次仅本地逻辑验证，不声明 0.1.3 已通过真实模型验收。

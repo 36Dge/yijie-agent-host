@@ -124,6 +124,9 @@ type Config struct {
 	// It is private process assembly, never a renderer or HTTP request value.
 	// Empty keeps expert resources unavailable while ordinary Skills work.
 	ExpertCatalogDigest string
+	// The personal Runtime cannot read the account's managed installation.
+	// It reads approved knowledge members from the immutable app bundle.
+	BundledExpertReferences bool
 }
 
 // HandleRuntimeNotification validates and coalesces skills/changed without

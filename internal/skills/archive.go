@@ -18,6 +18,48 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+// Installation and model-readable references must name the same pinned bytes.
+func openVerifiedArchive(bundle *os.Root, archive Archive) (_ *os.File, err error) {
+	archiveInfo, err := bundle.Lstat(archive.Path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errorWithCode(CodeBundleMissing, err)
+		}
+		return nil, errorWithCode(CodeInstallFailed, err)
+	}
+	if !archiveInfo.Mode().IsRegular() || archiveInfo.Mode()&os.ModeSymlink != 0 || archiveInfo.Mode().Perm()&0o022 != 0 {
+		return nil, errorWithCode(CodeArchiveUnsafe, errors.New("archive must be a regular file"))
+	}
+	if archiveInfo.Size() != archive.CompressedSizeBytes {
+		return nil, errorWithCode(CodeArchiveChecksum, errors.New("archive byte length does not match manifest"))
+	}
+
+	archiveFile, err := bundle.Open(archive.Path)
+	if err != nil {
+		return nil, errorWithCode(CodeBundleMissing, err)
+	}
+	defer func() {
+		if err != nil {
+			archiveFile.Close()
+		}
+	}()
+	openedInfo, err := archiveFile.Stat()
+	if err != nil || !os.SameFile(archiveInfo, openedInfo) || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o022 != 0 || openedInfo.Size() != archiveInfo.Size() {
+		return nil, errorWithCode(CodeArchiveUnsafe, errors.New("archive changed during validation"))
+	}
+
+	digest := sha256.New()
+	written, err := io.Copy(digest, io.NewSectionReader(archiveFile, 0, archive.CompressedSizeBytes+1))
+	if err != nil || written != archive.CompressedSizeBytes {
+		return nil, errorWithCode(CodeArchiveChecksum, errors.New("archive could not be hashed"))
+	}
+	actualDigest := hex.EncodeToString(digest.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(actualDigest), []byte(archive.SHA256)) != 1 {
+		return nil, errorWithCode(CodeArchiveChecksum, errors.New("archive digest does not match manifest"))
+	}
+	return archiveFile, nil
+}
+
 func extractArchive(
 	bundle *os.Root,
 	managed *os.Root,
@@ -25,43 +67,12 @@ func extractArchive(
 	skill ManifestSkill,
 	catalogRevision string,
 ) (installReceipt, error) {
-	archiveInfo, err := bundle.Lstat(skill.Archive.Path)
+	archiveFile, err := openVerifiedArchive(bundle, skill.Archive)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return installReceipt{}, errorWithCode(CodeBundleMissing, err)
-		}
-		return installReceipt{}, errorWithCode(CodeInstallFailed, err)
-	}
-	if !archiveInfo.Mode().IsRegular() || archiveInfo.Mode()&os.ModeSymlink != 0 || archiveInfo.Mode().Perm()&0o022 != 0 {
-		return installReceipt{}, errorWithCode(CodeArchiveUnsafe, errors.New("archive must be a regular file"))
-	}
-	if archiveInfo.Size() != skill.Archive.CompressedSizeBytes {
-		return installReceipt{}, errorWithCode(CodeArchiveChecksum, errors.New("archive byte length does not match manifest"))
-	}
-
-	archiveFile, err := bundle.Open(skill.Archive.Path)
-	if err != nil {
-		return installReceipt{}, errorWithCode(CodeBundleMissing, err)
+		return installReceipt{}, err
 	}
 	defer archiveFile.Close()
-	openedInfo, err := archiveFile.Stat()
-	if err != nil || !openedInfo.Mode().IsRegular() || openedInfo.Mode().Perm()&0o022 != 0 || openedInfo.Size() != archiveInfo.Size() {
-		return installReceipt{}, errorWithCode(CodeArchiveUnsafe, errors.New("archive changed during validation"))
-	}
-
-	digest := sha256.New()
-	written, err := io.Copy(digest, io.LimitReader(archiveFile, skill.Archive.CompressedSizeBytes+1))
-	if err != nil || written != skill.Archive.CompressedSizeBytes {
-		return installReceipt{}, errorWithCode(CodeArchiveChecksum, errors.New("archive could not be hashed"))
-	}
-	actualDigest := hex.EncodeToString(digest.Sum(nil))
-	if subtle.ConstantTimeCompare([]byte(actualDigest), []byte(skill.Archive.SHA256)) != 1 {
-		return installReceipt{}, errorWithCode(CodeArchiveChecksum, errors.New("archive digest does not match manifest"))
-	}
-	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
-		return installReceipt{}, errorWithCode(CodeInstallFailed, err)
-	}
-	reader, err := zip.NewReader(archiveFile, archiveInfo.Size())
+	reader, err := zip.NewReader(archiveFile, skill.Archive.CompressedSizeBytes)
 	if err != nil {
 		return installReceipt{}, errorWithCode(CodeArchiveUnsafe, errors.New("archive is not a valid ZIP"))
 	}

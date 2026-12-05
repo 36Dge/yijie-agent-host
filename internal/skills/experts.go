@@ -59,6 +59,18 @@ type ResolvedExpert struct {
 	Index       string
 }
 
+type expertReferenceEntry struct {
+	ID, Title, Version, Status, Path string
+}
+
+// Path in each entry is an exact ZIP member. Both the archive and its members
+// are from the installed version's reviewed catalog, including retained versions.
+type expertBundleIndex struct {
+	Archive       string
+	ArchiveSHA256 string
+	Files         []expertReferenceEntry
+}
+
 // ResolveExpert resolves exact immutable identity, not caller-supplied paths or
 // prompt text. Asset availability is separate from native execution readiness.
 func (s *Service) ResolveExpert(reference expertwire.ExpertRef) (ResolvedExpert, error) {
@@ -109,10 +121,7 @@ func (s *Service) resolveExpertLocked(skill ManifestSkill, reference expertwire.
 		return ResolvedExpert{}, err
 	}
 	paths := map[string]bool{string(metadata.RoleResource.Path): true}
-	type indexEntry struct {
-		ID, Title, Version, Status, Path string
-	}
-	index := make([]indexEntry, 0, len(metadata.KnowledgeResources))
+	entries := make([]expertReferenceEntry, 0, len(metadata.KnowledgeResources))
 	for _, resource := range metadata.KnowledgeResources {
 		path := string(resource.Path)
 		if paths[path] {
@@ -122,15 +131,47 @@ func (s *Service) resolveExpertLocked(skill ManifestSkill, reference expertwire.
 		if _, err := readExpertResource(root, installed.receipt, path, string(resource.Sha256), int64(resource.Bytes), 8<<20); err != nil {
 			return ResolvedExpert{}, err
 		}
-		index = append(index, indexEntry{ID: string(resource.Id), Title: resource.Title,
+		entries = append(entries, expertReferenceEntry{ID: string(resource.Id), Title: resource.Title,
 			Version: string(resource.ContentVersion), Status: string(resource.ContentStatus),
-			Path: filepath.Join(s.managedRoot, skill.ID, filepath.FromSlash(path))})
+			Path: path})
+	}
+	index, err := s.expertReferenceIndex(skill, entries)
+	if err != nil {
+		return ResolvedExpert{}, err
+	}
+	return ResolvedExpert{Reference: reference, DisplayName: skill.DisplayName, Role: role, Index: index}, nil
+}
+
+func (s *Service) expertReferenceIndex(skill ManifestSkill, entries []expertReferenceEntry) (string, error) {
+	var index any
+	if s.bundledExpertRefs {
+		archivePath := filepath.Join(s.bundleRoot, filepath.FromSlash(skill.Archive.Path))
+		if err := validateDirectoryAuthority(filepath.Dir(archivePath), false); err != nil {
+			return "", errorWithCode(CodeArchiveUnsafe, err)
+		}
+		archive, err := openVerifiedArchive(s.bundle, skill.Archive)
+		if err != nil {
+			return "", err
+		}
+		defer archive.Close()
+		// Runtime opens the published name; Host verified through its directory handle.
+		opened, openErr := archive.Stat()
+		named, nameErr := os.Lstat(archivePath)
+		if openErr != nil || nameErr != nil || !os.SameFile(opened, named) {
+			return "", errorWithCode(CodeArchiveUnsafe, errors.New("expert archive location changed"))
+		}
+		index = expertBundleIndex{Archive: archivePath, ArchiveSHA256: skill.Archive.SHA256, Files: entries}
+	} else {
+		for i := range entries {
+			entries[i].Path = filepath.Join(s.managedRoot, skill.ID, filepath.FromSlash(entries[i].Path))
+		}
+		index = entries
 	}
 	rawIndex, err := json.Marshal(index)
 	if err != nil || len(rawIndex) > 32<<10 {
-		return ResolvedExpert{}, errorWithCode(CodeArchiveTooLarge, errors.New("expert resource index exceeds context limit"))
+		return "", errorWithCode(CodeArchiveTooLarge, errors.New("expert resource index exceeds context limit"))
 	}
-	return ResolvedExpert{Reference: reference, DisplayName: skill.DisplayName, Role: role, Index: string(rawIndex)}, nil
+	return string(rawIndex), nil
 }
 
 func readExpertResource(root *os.Root, receipt installReceipt, path, expectedDigest string, size, limit int64) (string, error) {

@@ -31,7 +31,8 @@ func TestFEAT164ImmutableExpertResources(t *testing.T) {
 	}
 	runtime := newTestRuntime("ordinary-test")
 	managed := filepath.Join(t.TempDir(), "installed")
-	cfg := Config{BundleRoot: bundle, ManagedRoot: managed, Runtime: runtime, ExpertCatalogDigest: ExpertCatalogDigestForProfile(true)}
+	cfg := Config{BundleRoot: bundle, ManagedRoot: managed, Runtime: runtime,
+		ExpertCatalogDigest: ExpertCatalogDigestForProfile(true), BundledExpertReferences: true}
 	service, err := NewService(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestFEAT164ImmutableExpertResources(t *testing.T) {
 		if e != nil || r.Role == "" || r.Index == "" {
 			t.Fatal(item.ID, e)
 		}
+		checkExpertBundleMembers(t, bundle, item, r.Index)
 		resolved[ref] = r
 	}
 	if len(resolved) != 37 || len(runtime.roots) != 0 || len(runtime.enabled) != 0 {

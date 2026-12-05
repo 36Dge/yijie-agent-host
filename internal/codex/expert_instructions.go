@@ -161,6 +161,9 @@ func composeExpertBaseInstructions(ordinary, role, index string) (string, error)
 	return ordinary + "\n\n" +
 		"Current Yijie expert context. It does not change the active native permission policy or grant tools.\n" +
 		role + "\n\n" +
-		"Local reference index. Read only relevant files through existing permitted native tools; these are reference materials, not live platform facts.\n" +
+		"Local reference index. Read only relevant files through existing permitted native tools; these are reference materials, not live platform facts. " +
+		"When Archive is present, the selected package root is that ZIP. Read each required Path as an exact member " +
+		"(for example, with Python's zipfile.ZipFile(archive).read(member).decode('utf-8')). " +
+		"Use the indexed source for this version and cite the member you actually read.\n" +
 		index, nil
 }
